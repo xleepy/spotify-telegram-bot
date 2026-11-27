@@ -122,6 +122,13 @@ function decodePathPart(part: string): string {
   }
 }
 
+export function normalizeInlineQuery(query: string): string {
+  return query.trim().replace(
+    /^https?\\?:\/\/(?:[a-z0-9.-]|\\\.)+(?=\/)/i,
+    (prefix) => prefix.replace(/\\([:.])/g, '$1'),
+  )
+}
+
 export function extractFirstHttpUrl(
   ...values: Array<string | undefined>
 ): string {

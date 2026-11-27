@@ -5,6 +5,7 @@ import { createHandler as createSpotifyHandler } from './handlers/spotify.js';
 import { handler as twitterHandler } from './handlers/twitter.js';
 import { handler as instagramHandler } from './handlers/instagram.js';
 import { handler as tiktokHandler } from './handlers/tiktok.js';
+import { normalizeInlineQuery } from './utils.js'
 
 (async () => {
   const spotifyClient = await spotifyInit();
@@ -34,9 +35,10 @@ import { handler as tiktokHandler } from './handlers/tiktok.js';
     const timeout = setTimeout(async () => {
       pendingQueries.delete(userId)
       try {
-        const handler = handlers.find((h) => h.matches(query))
+        const normalizedQuery = normalizeInlineQuery(query)
+        const handler = handlers.find((h) => h.matches(normalizedQuery))
         if (handler) {
-          await handler.handle(query, id, bot)
+          await handler.handle(normalizedQuery, id, bot)
         }
       } catch {
         console.error('Inline query handler failed')
