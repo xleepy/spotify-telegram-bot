@@ -5,6 +5,7 @@ import { createHandler as createSpotifyHandler } from './handlers/spotify.js';
 import { handler as twitterHandler } from './handlers/twitter.js';
 import { handler as instagramHandler } from './handlers/instagram.js';
 import { handler as tiktokHandler } from './handlers/tiktok.js';
+import { createHandler as createDoomHandler } from './handlers/doom.js';
 import { normalizeInlineQuery } from './utils.js'
 
 (async () => {
@@ -22,6 +23,8 @@ import { normalizeInlineQuery } from './utils.js'
     instagramHandler,
     tiktokHandler,
   ];
+  const doomHandler = createDoomHandler(process.env.DOOM_GAME_URL)
+  if (doomHandler) handlers.push(doomHandler)
 
   const pendingQueries = new Map<number, ReturnType<typeof setTimeout>>()
 

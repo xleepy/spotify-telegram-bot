@@ -10,3 +10,16 @@ load login cookies or yt-dlp configuration files. Instagram can still restrict
 anonymous requests. Images and carousels are not supported.
 
 `npm install` installs an official standalone yt-dlp build with `curl-cffi`.
+
+### Zero Signal easter egg
+
+Type `@xleepy_bot /doom` in a chat and tap **Play Zero Signal** to open the
+single-level first-person game. Use WASD to move, the arrow keys or dragging to
+aim, and Space to fire. On phones, use the joystick to move and the controls
+on the opposite side to turn and fire. The game enters fullscreen on supported
+clients when you start the level.
+
+To enable the command, publish the contents of `game/` on an HTTPS static host
+and set `DOOM_GAME_URL` in the bot's environment to the page URL, for example
+`https://example.com/zero-signal/`. Build and restart the bot. The easter egg
+is available when the URL is configured.
