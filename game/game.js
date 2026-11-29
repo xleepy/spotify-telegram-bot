@@ -14,7 +14,7 @@ const healthNumber = document.querySelector('#health-number')
 const objective = document.querySelector('#objective')
 const droneCount = document.querySelector('#drones')
 const joystick = document.querySelector('#joystick')
-const touchButtons = document.querySelectorAll('[data-action]')
+const fireButton = document.querySelector('#fire')
 const telegram = window.Telegram?.WebApp
 const inTelegram = telegram?.platform && telegram.platform !== 'unknown'
 
@@ -25,7 +25,7 @@ const overlays = {
 }
 
 const draw = createDisplay(canvas)
-const controls = createControls({ canvas, joystick, buttons: touchButtons, onPause: pause })
+const controls = createControls({ canvas, joystick, fireButton, onPause: pause })
 let mission = createMission()
 let mode = 'ready'
 let frame
@@ -144,7 +144,8 @@ function enterFullscreen() {
 function play() {
   if (!draw || mode === 'playing') return
   if (mode === 'ready') enterFullscreen()
-  if (mode !== 'paused') mission = createMission()
+  if (mode === 'lost') mission = createMission(mission.floorPlan)
+  if (mode === 'won') mission = createMission()
   mode = 'playing'
   cover.hidden = true
   pauseButton.hidden = false

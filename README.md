@@ -14,10 +14,12 @@ anonymous requests. Images and carousels are not supported.
 ### Zero Signal easter egg
 
 Type `@xleepy_bot /doom` in a chat and tap **Play Zero Signal** to open the
-single-level first-person game. Use WASD to move, the arrow keys or dragging to
-aim, and Space to fire. On phones, use the joystick to move and the controls
-on the opposite side to turn and fire. The game enters fullscreen on supported
-clients when you start the level.
+single-level first-person game. Use WASD to move, the mouse or arrow keys to
+aim, and click or press Space to fire. Click the view to capture the cursor
+where supported and press Esc to release it. On phones, move with the joystick,
+swipe to aim, and use the Fire button. The game enters fullscreen on supported
+clients when you start the level. Every new run starts in the same lobby and
+generates a layout beyond it. A retry uses the same layout.
 
 To enable the command, publish the contents of `game/` on an HTTPS static host
 and set `DOOM_GAME_URL` in the bot's environment to the page URL, for example

@@ -1,34 +1,4 @@
-export const floorPlan = [
-  '###################',
-  '#..d......#...K...#',
-  '#..%%.....#.......#',
-  '#.........%...d...#',
-  '#.........%.......#',
-  '###..###..#%%..%%%#',
-  '#.................#',
-  '#....##....##.....#',
-  '#....##....##....d#',
-  '#........d........#',
-  '#.........%%%..X%%#',
-  '#..S..%...........#',
-  '#.....%...........#',
-  '###################',
-]
-
-function positions(marker) {
-  const points = []
-  for (const [row, line] of floorPlan.entries()) {
-    for (let column = 0; column < line.length; column++) {
-      if (line[column] === marker) points.push({ x: column + 0.5, y: row + 0.5 })
-    }
-  }
-  return points
-}
-
-const [entrance] = positions('S')
-export const [accessCard] = positions('K')
-export const [exit] = positions('X')
-const stations = positions('d')
+import { createFloorPlan, isWall, tileAt } from './floor-plan.js'
 
 const PLAYER_SPEED = 3.4
 const PLAYER_RADIUS = 0.2
@@ -36,30 +6,22 @@ const DRONE_RADIUS = 0.27
 const DRONE_ATTACK_RANGE = 2.85
 const DRONE_WINDUP = 0.65
 
-export function isWall(tile) {
-  return tile === '#' || tile === '%' || tile === 'X'
-}
-
-function tileAt(column, row) {
-  return floorPlan[row]?.[column] ?? '#'
-}
-
-function canOccupy(x, y, radius) {
+function canOccupy(tiles, x, y, radius) {
   const left = Math.floor(x - radius)
   const right = Math.floor(x + radius)
   const top = Math.floor(y - radius)
   const bottom = Math.floor(y + radius)
-  return !isWall(tileAt(left, top)) && !isWall(tileAt(right, top)) &&
-    !isWall(tileAt(left, bottom)) && !isWall(tileAt(right, bottom))
+  return !isWall(tileAt(tiles, left, top)) && !isWall(tileAt(tiles, right, top)) &&
+    !isWall(tileAt(tiles, left, bottom)) && !isWall(tileAt(tiles, right, bottom))
 }
 
-function move(actor, dx, dy, radius) {
-  if (canOccupy(actor.x + dx, actor.y, radius)) actor.x += dx
-  if (canOccupy(actor.x, actor.y + dy, radius)) actor.y += dy
+function move(tiles, actor, dx, dy, radius) {
+  if (canOccupy(tiles, actor.x + dx, actor.y, radius)) actor.x += dx
+  if (canOccupy(tiles, actor.x, actor.y + dy, radius)) actor.y += dy
 }
 
 // The ray is (x, y) + (dx, dy) * depth. A ray aimed at a point reaches it at depth 1.
-export function castRay(x, y, dx, dy) {
+export function castRay(tiles, x, y, dx, dy) {
   let column = Math.floor(x)
   let row = Math.floor(y)
   const stepX = dx < 0 ? -1 : 1
@@ -80,7 +42,7 @@ export function castRay(x, y, dx, dy) {
       nextY += strideY
     }
 
-    const tile = tileAt(column, row)
+    const tile = tileAt(tiles, column, row)
     if (isWall(tile)) {
       const hit = acrossColumn ? y + dy * depth : x + dx * depth
       return { depth, tile, acrossColumn, offset: hit - Math.floor(hit) }
@@ -88,14 +50,15 @@ export function castRay(x, y, dx, dy) {
   }
 }
 
-function hasLineOfSight(from, to) {
-  return castRay(from.x, from.y, to.x - from.x, to.y - from.y).depth >= 1
+function hasLineOfSight(tiles, from, to) {
+  return castRay(tiles, from.x, from.y, to.x - from.x, to.y - from.y).depth >= 1
 }
 
-export function createMission() {
+export function createMission(floorPlan = createFloorPlan()) {
   return {
-    player: { ...entrance, angle: -1.39, health: 100 },
-    drones: stations.map(station => ({
+    floorPlan,
+    player: { ...floorPlan.entrance, angle: -1.39, health: 100 },
+    drones: floorPlan.droneStations.map(station => ({
       ...station,
       health: 2,
       attackIn: DRONE_WINDUP,
@@ -122,12 +85,12 @@ function movePlayer(mission, { forward, strafe, turn }, seconds) {
   const cos = Math.cos(player.angle)
   const sin = Math.sin(player.angle)
   const step = PLAYER_SPEED * seconds / Math.max(1, Math.hypot(forward, strafe))
-  move(player, (cos * forward - sin * strafe) * step, (sin * forward + cos * strafe) * step, PLAYER_RADIUS)
+  move(mission.floorPlan.tiles, player, (cos * forward - sin * strafe) * step, (sin * forward + cos * strafe) * step, PLAYER_RADIUS)
   mission.stride += Math.hypot(player.x - x, player.y - y)
 }
 
 function firePulse(mission) {
-  const { player } = mission
+  const { player, floorPlan } = mission
   const cos = Math.cos(player.angle)
   const sin = Math.sin(player.angle)
   let closestDepth = Infinity
@@ -139,7 +102,7 @@ function firePulse(mission) {
     const dy = drone.y - player.y
     const depth = dx * cos + dy * sin
     const side = Math.abs(dy * cos - dx * sin)
-    if (depth <= 0 || depth >= closestDepth || side > DRONE_RADIUS || !hasLineOfSight(player, drone)) continue
+    if (depth <= 0 || depth >= closestDepth || side > DRONE_RADIUS || !hasLineOfSight(floorPlan.tiles, player, drone)) continue
     closestDepth = depth
     target = drone
   }
@@ -157,18 +120,18 @@ function advanceDrone(drone, mission, seconds) {
   drone.hitFlash = Math.max(0, drone.hitFlash - seconds)
   drone.attackFlash = Math.max(0, drone.attackFlash - seconds)
 
-  const { player } = mission
+  const { player, floorPlan } = mission
   const dx = player.x - drone.x
   const dy = player.y - drone.y
   const distance = Math.hypot(dx, dy)
-  if (distance > 7 || !hasLineOfSight(drone, player)) {
+  if (distance > 7 || !hasLineOfSight(floorPlan.tiles, drone, player)) {
     drone.attackIn = DRONE_WINDUP
     return
   }
 
   if (distance > DRONE_ATTACK_RANGE) {
     const step = seconds * 1.3 / distance
-    move(drone, dx * step, dy * step, DRONE_RADIUS)
+    move(floorPlan.tiles, drone, dx * step, dy * step, DRONE_RADIUS)
     drone.attackIn = DRONE_WINDUP
     return
   }
@@ -184,6 +147,7 @@ function advanceDrone(drone, mission, seconds) {
 
 function updateObjective(mission) {
   const { player } = mission
+  const { accessCard, exit } = mission.floorPlan
   if (Math.hypot(player.x - accessCard.x, player.y - accessCard.y) < 0.48) mission.hasCard = true
 
   const exitColumn = Math.floor(exit.x)

@@ -43,6 +43,7 @@ button:hover { border-color: var(--signal); }
 button:focus-visible, canvas:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
 
 .console {
+  --touch-pad: clamp(86px, 28vw, 104px);
   display: grid;
   grid-template-areas: 'header' 'arena' 'keyboard';
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -76,7 +77,6 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--signal); o
 
 .tools { gap: 8px; }
 .tools button { min-block-size: 36px; padding-inline: 12px; font-size: .8rem; }
-#sound[aria-pressed='true'] { color: var(--signal); border-color: #587670; }
 
 .machine {
   grid-area: arena;
@@ -105,6 +105,7 @@ canvas {
   inline-size: 100%;
   block-size: 100%;
   image-rendering: pixelated;
+  cursor: crosshair;
   touch-action: none;
 }
 
@@ -116,6 +117,45 @@ canvas:focus-visible { outline-offset: -4px; }
   inset: 0;
   background: repeating-linear-gradient(0deg, #0002 0 1px, transparent 1px 4px);
   pointer-events: none;
+  content: '';
+}
+
+.sound {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  background: #172225e8;
+}
+
+.sound[aria-pressed='true'] { color: var(--signal); border-color: #587670; }
+
+.speaker { position: relative; inline-size: 20px; block-size: 18px; }
+
+.speaker::before {
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  clip-path: polygon(0 32%, 24% 32%, 53% 6%, 53% 94%, 24% 68%, 0 68%);
+  content: '';
+}
+
+.speaker::after {
+  position: absolute;
+  inset: 3px 0 3px auto;
+  inline-size: 8px;
+  font: 700 13px/12px system-ui, sans-serif;
+  content: '×';
+}
+
+.sound[aria-pressed='true'] .speaker::after {
+  border-right: 2px solid currentColor;
+  border-radius: 50%;
   content: '';
 }
 
@@ -147,6 +187,8 @@ canvas:focus-visible { outline-offset: -4px; }
   font-size: clamp(.88rem, 2vw, 1.06rem);
   line-height: 1.45;
 }
+
+.touch-aim { display: none; }
 
 .primary {
   min-block-size: 44px;
@@ -219,14 +261,14 @@ kbd {
   font: .76rem var(--mono);
 }
 
-.joystick, .targeting { display: none; }
+.joystick, .fire { display: none; }
 
 .joystick {
   grid-area: movement;
   position: relative;
   place-items: center;
   align-self: center;
-  inline-size: clamp(86px, 28vw, 104px);
+  inline-size: var(--touch-pad);
   aspect-ratio: 1;
   border: 1px solid #4c6663;
   border-radius: 50%;
@@ -260,55 +302,48 @@ kbd {
 
 .joystick.held .stick-thumb { border-color: var(--signal); }
 
-.targeting {
-  grid-area: targeting;
+.fire {
+  grid-area: firing;
   align-self: center;
   justify-self: end;
-  grid-template-columns: repeat(2, 46px);
-  grid-auto-rows: 46px;
-  gap: 5px;
-}
-
-.targeting button {
+  inline-size: clamp(100px, 34vw, 142px);
+  block-size: var(--touch-pad);
   padding: 0;
-  background: #203033;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
-  font-size: 1.25rem;
-}
-
-.targeting button.held { color: #112421; background: var(--signal); }
-
-.targeting .fire {
-  grid-column: span 2;
   border-color: #775939;
+  border-radius: 10px;
   background: #37271d;
   color: var(--amber);
-  font-size: .82rem;
+  font-size: 1rem;
   font-weight: 800;
   letter-spacing: .12em;
   text-transform: uppercase;
 }
 
-.targeting .fire.held { background: var(--amber); }
+.fire.held { color: #24170e; background: var(--amber); }
 
 @media (max-width: 680px), (pointer: coarse) {
   .console {
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: 'header header header' 'arena arena arena' 'movement . targeting';
+    grid-template-areas: 'header header header' 'arena arena arena' 'movement . firing';
   }
   .keyboard { display: none; }
-  .joystick, .targeting { display: grid; }
+  .joystick { display: grid; }
+  .fire { display: block; }
+  .touch-aim { display: inline; }
+  .console-header { min-block-size: 44px; }
   .tools button { min-block-size: 44px; }
 }
 
 @media (orientation: landscape) and (max-height: 560px) and (pointer: coarse) {
   .console {
+    --touch-pad: clamp(76px, 14vw, 104px);
     grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas: 'header header header' 'movement arena targeting';
+    grid-template-areas: 'header header header' 'movement arena firing';
   }
-  .joystick { inline-size: clamp(76px, 14vw, 104px); }
+  .fire { inline-size: clamp(96px, 16vw, 124px); }
   .cover { padding: 18px; }
   .briefing h1 { font-size: 2.9rem; }
   .briefing p { margin: 10px 0; }
@@ -326,6 +361,8 @@ kbd {
 
 @container (max-height: 185px) {
   .cover { padding: 8px 12px; }
+  .cover:not([hidden]) + .sound { inset-inline: auto 8px; }
+  .briefing { padding-inline-end: 44px; }
   .briefing h1 { font-size: clamp(1.6rem, 5vw, 2.3rem); line-height: 1; }
   .briefing h1 br { display: none; }
   .briefing p { margin: 5px 0 7px; font-size: .78rem; }

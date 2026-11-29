@@ -1,5 +1,6 @@
 import { createArt } from './art.js'
-import { accessCard, castRay, exit, floorPlan, isWall } from './level.js'
+import { isWall } from './floor-plan.js'
+import { castRay } from './level.js'
 
 function drawSurfaces(context, surface, camera) {
   const { width, height, data } = surface
@@ -45,13 +46,13 @@ function drawSurfaces(context, surface, camera) {
   context.putImageData(surface, 0, 0)
 }
 
-function drawWalls(context, camera, depths, textures) {
+function drawWalls(context, camera, depths, tiles, textures) {
   const { x, y, cos, sin, focal, horizon } = camera
   const width = depths.length
 
   for (let column = 0; column < width; column++) {
     const spread = (column + 0.5 - width / 2) / focal
-    const hit = castRay(x, y, cos - sin * spread, sin + cos * spread)
+    const hit = castRay(tiles, x, y, cos - sin * spread, sin + cos * spread)
     const height = Math.ceil(focal / hit.depth)
     const top = Math.floor(horizon - height / 2)
     const texture = textures[hit.tile]
@@ -78,7 +79,7 @@ function drawObjects(context, camera, depths, mission, art) {
   }
   if (!mission.hasCard) {
     const elevation = 0.17 + Math.sin(mission.elapsed * 4) * 0.03
-    objects.push({ ...accessCard, image: art.card, height: 0.22, elevation })
+    objects.push({ ...mission.floorPlan.accessCard, image: art.card, height: 0.22, elevation })
   }
 
   const { x, y, cos, sin, focal, horizon } = camera
@@ -111,14 +112,15 @@ function drawObjects(context, camera, depths, mission, art) {
 }
 
 function drawScanner(context, width, height, mission, camera) {
-  const tileSize = Math.max(2, Math.floor(Math.min(width / 104, height / 54)))
-  const left = width - floorPlan[0].length * tileSize - 15
+  const { tiles, accessCard, exit } = mission.floorPlan
+  const tileSize = Math.max(2, Math.floor(Math.min(width / 104, height / 64)))
+  const left = width - tiles[0].length * tileSize - 15
   const top = 14
   context.fillStyle = '#0c1819d9'
-  context.fillRect(left - 4, top - 4, floorPlan[0].length * tileSize + 8, floorPlan.length * tileSize + 8)
+  context.fillRect(left - 4, top - 4, tiles[0].length * tileSize + 8, tiles.length * tileSize + 8)
   context.fillStyle = '#435b59'
 
-  for (const [row, line] of floorPlan.entries()) {
+  for (const [row, line] of tiles.entries()) {
     for (let column = 0; column < line.length; column++) {
       if (isWall(line[column])) context.fillRect(left + column * tileSize, top + row * tileSize, tileSize, tileSize)
     }
@@ -196,7 +198,7 @@ export function createDisplay(canvas) {
     const focal = Math.max(width / (2 * 0.66), height * 0.72)
     const camera = { x, y, cos: Math.cos(angle), sin: Math.sin(angle), focal, horizon: height / 2 }
     drawSurfaces(context, surface, camera)
-    drawWalls(context, camera, depths, {
+    drawWalls(context, camera, depths, mission.floorPlan.tiles, {
       '#': art.steel,
       '%': art.conduit,
       X: mission.hasCard ? art.unlockedExit : art.lockedExit,

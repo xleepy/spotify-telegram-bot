@@ -14,7 +14,6 @@
       <header class="console-header">
         <p class="location"><span class="signal" aria-hidden="true"></span> Relay station</p>
         <div class="tools">
-          <button type="button" id="sound" aria-pressed="false" hidden>Sound</button>
           <button type="button" id="pause" hidden>Pause</button>
         </div>
       </header>
@@ -25,10 +24,13 @@
           <div class="cover" id="cover">
             <div class="briefing">
               <h1 id="cover-title">Zero <br>Signal</h1>
-              <p id="briefing">Recover the access card and reach the exit.</p>
+              <p id="briefing">Recover the access card and reach the exit.<span class="touch-aim"> Drag the view to aim.</span></p>
               <button class="primary" type="button" id="play">Enter station</button>
             </div>
           </div>
+          <button type="button" class="sound" id="sound" aria-label="Sound" aria-pressed="false" title="Toggle sound" hidden>
+            <span class="speaker" aria-hidden="true"></span>
+          </button>
         </div>
         <div class="hud">
           <div class="health">
@@ -42,18 +44,14 @@
 
       <dl class="keyboard">
         <div><dt>Move</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
-        <div><dt>Aim</dt><dd><kbd>←</kbd><kbd>→</kbd> or drag</dd></div>
-        <div><dt>Fire</dt><dd><kbd>Space</kbd></dd></div>
+        <div><dt>Aim</dt><dd>Mouse or <kbd>←</kbd><kbd>→</kbd></dd></div>
+        <div><dt>Fire</dt><dd>Click or <kbd>Space</kbd></dd></div>
       </dl>
 
       <div class="joystick" id="joystick" role="group" aria-label="Movement joystick">
         <span class="stick-thumb" aria-hidden="true"></span>
       </div>
-      <div class="targeting" role="group" aria-label="Aim and fire">
-        <button type="button" class="fire" data-action="fire">Fire</button>
-        <button type="button" data-action="turnLeft" aria-label="Turn left">↶</button>
-        <button type="button" data-action="turnRight" aria-label="Turn right">↷</button>
-      </div>
+      <button type="button" class="fire" id="fire">Fire</button>
     </main>
   </body>
 </html>
