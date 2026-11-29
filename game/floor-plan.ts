@@ -1,3 +1,25 @@
+export interface Point {
+  x: number
+  y: number
+}
+
+export type WallTile = '#' | '%' | 'X'
+
+export interface FloorPlan {
+  readonly tiles: readonly string[]
+  readonly entrance: Readonly<Point>
+  readonly exit: Readonly<Point>
+  readonly accessCard: Readonly<Point>
+  readonly droneStations: readonly Readonly<Point>[]
+}
+
+type Random = () => number
+
+interface Passage {
+  from: Point
+  to: Point
+}
+
 const columns = 3
 const sectorSize = 6
 const width = columns * sectorSize + 1
@@ -13,7 +35,7 @@ const lobby = [
 const lobbyTop = 2 * sectorSize
 const entrance = { x: 10.5, y: lobbyTop + 4.5 }
 const exit = { x: 0.5, y: lobbyTop + 4.5 }
-const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
 
 const rooms = Array.from({ length: 2 * columns }, (_, index) => ({
   x: 3 + (index % columns) * sectorSize,
@@ -21,25 +43,25 @@ const rooms = Array.from({ length: 2 * columns }, (_, index) => ({
 }))
 const entranceRoom = rooms[columns + 1]
 
-export function tileAt(tiles, column, row) {
+export function tileAt(tiles: readonly (string | readonly string[])[], column: number, row: number): string {
   return tiles[row]?.[column] ?? '#'
 }
 
-export function isWall(tile) {
+export function isWall(tile: string): tile is WallTile {
   return tile === '#' || tile === '%' || tile === 'X'
 }
 
-function pick(values, random) {
+function pick<Value>(values: readonly Value[], random: Random): Value {
   return values[Math.floor(random() * values.length)]
 }
 
-function carve(tiles, left, top, right, bottom) {
+function carve(tiles: string[][], left: number, top: number, right: number, bottom: number) {
   for (let row = top; row <= bottom; row++) {
     for (let column = left; column <= right; column++) tiles[row][column] = '.'
   }
 }
 
-function carveRoom(tiles, { x, y }, random) {
+function carveRoom(tiles: string[][], { x, y }: Point, random: Random) {
   const left = x - 1 - Math.floor(random() * 2)
   const top = y - 1 - Math.floor(random() * 2)
   const right = x + 1 + Math.floor(random() * 2)
@@ -47,12 +69,12 @@ function carveRoom(tiles, { x, y }, random) {
   carve(tiles, left, top, right, bottom)
 }
 
-function openPassage(tiles, { from, to }) {
+function openPassage(tiles: string[][], { from, to }: Passage) {
   carve(tiles, Math.min(from.x, to.x), Math.min(from.y, to.y), Math.max(from.x, to.x), Math.max(from.y, to.y))
 }
 
-function connectRooms(tiles, random) {
-  const passages = []
+function connectRooms(tiles: string[][], random: Random) {
+  const passages: Passage[] = []
   for (const [index, from] of rooms.entries()) {
     if (index % columns < columns - 1) passages.push({ from, to: rooms[index + 1] })
     if (index < columns) passages.push({ from, to: rooms[index + columns] })
@@ -71,7 +93,7 @@ function connectRooms(tiles, random) {
   if (random() < 0.6) openPassage(tiles, pick(passages, random))
 }
 
-function walkingDistances(tiles, start) {
+function walkingDistances(tiles: readonly (readonly string[])[], start: Readonly<Point>) {
   const distances = tiles.map(row => row.map(() => -1))
   const queue = [{ x: Math.floor(start.x), y: Math.floor(start.y) }]
   distances[queue[0].y][queue[0].x] = 0
@@ -89,8 +111,8 @@ function walkingDistances(tiles, start) {
   return distances
 }
 
-export function createFloorPlan(random = Math.random) {
-  const tiles = Array.from({ length: lobbyTop }, () => Array(width).fill('#'))
+export function createFloorPlan(random: Random = Math.random): FloorPlan {
+  const tiles = Array.from({ length: lobbyTop }, () => Array<string>(width).fill('#'))
   tiles.push(...lobby.map(row => [...row]))
   for (const room of rooms) carveRoom(tiles, room, random)
   connectRooms(tiles, random)

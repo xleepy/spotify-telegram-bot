@@ -21,7 +21,8 @@ swipe to aim, and use the Fire button. The game enters fullscreen on supported
 clients when you start the level. Every new run starts in the same lobby and
 generates a layout beyond it. A retry uses the same layout.
 
-To enable the command, publish the contents of `game/` on an HTTPS static host
-and set `DOOM_GAME_URL` in the bot's environment to the page URL, for example
-`https://example.com/zero-signal/`. Build and restart the bot. The easter egg
-is available when the URL is configured.
+The game sources are in `game/`. Run `npm run build` to build the bot and the
+game, or use `npm run build:game` to build only the game. To enable the command,
+publish the contents of `dist/game/` on an HTTPS static host and set
+`DOOM_GAME_URL` in the bot's environment to the page URL, for example
+`https://example.com/zero-signal/`. Start the built bot with `npm start`.

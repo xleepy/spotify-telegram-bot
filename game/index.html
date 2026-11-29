@@ -14,13 +14,22 @@
       <header class="console-header">
         <p class="location"><span class="signal" aria-hidden="true"></span> Relay station</p>
         <div class="tools">
-          <button type="button" id="pause" hidden>Pause</button>
+          <div class="tool-actions">
+            <button type="button" class="sound" id="sound" aria-label="Sound" aria-pressed="false" title="Toggle sound" hidden>
+              <span class="speaker" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="pause" id="pause" aria-label="Pause" hidden>
+              <span class="pause-icon" aria-hidden="true"></span>
+              <span class="pause-label">Pause</span>
+            </button>
+          </div>
+          <canvas class="scanner" id="scanner" width="84" height="84" role="img" aria-label="Minimap showing your position and objective" hidden></canvas>
         </div>
       </header>
 
       <section class="machine" aria-label="Zero Signal game">
         <div class="screen">
-          <canvas id="view" width="432" height="244" tabindex="-1" aria-label="First-person view of the relay station"></canvas>
+          <canvas class="view" id="view" width="432" height="244" tabindex="-1" aria-label="First-person view of the relay station"></canvas>
           <div class="cover" id="cover">
             <div class="briefing">
               <h1 id="cover-title">Zero <br>Signal</h1>
@@ -28,9 +37,6 @@
               <button class="primary" type="button" id="play">Enter station</button>
             </div>
           </div>
-          <button type="button" class="sound" id="sound" aria-label="Sound" aria-pressed="false" title="Toggle sound" hidden>
-            <span class="speaker" aria-hidden="true"></span>
-          </button>
         </div>
         <div class="hud">
           <div class="health">

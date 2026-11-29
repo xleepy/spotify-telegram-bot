@@ -1,8 +1,21 @@
 import { createArt } from './art.js'
-import { isWall } from './floor-plan.js'
-import { castRay } from './level.js'
+import { isWall, type Point, type WallTile } from './floor-plan.js'
+import { castRay, type Mission } from './level.js'
 
-function drawSurfaces(context, surface, camera) {
+interface Camera extends Point {
+  cos: number
+  sin: number
+  focal: number
+  horizon: number
+}
+
+interface Sprite extends Point {
+  image: HTMLCanvasElement
+  height: number
+  elevation: number
+}
+
+function drawSurfaces(context: CanvasRenderingContext2D, surface: ImageData, camera: Camera) {
   const { width, height, data } = surface
   const { x, y, cos, sin, focal, horizon } = camera
 
@@ -46,7 +59,13 @@ function drawSurfaces(context, surface, camera) {
   context.putImageData(surface, 0, 0)
 }
 
-function drawWalls(context, camera, depths, tiles, textures) {
+function drawWalls(
+  context: CanvasRenderingContext2D,
+  camera: Camera,
+  depths: Float32Array,
+  tiles: Mission['floorPlan']['tiles'],
+  textures: Record<WallTile, HTMLCanvasElement>,
+) {
   const { x, y, cos, sin, focal, horizon } = camera
   const width = depths.length
 
@@ -67,8 +86,14 @@ function drawWalls(context, camera, depths, tiles, textures) {
   }
 }
 
-function drawObjects(context, camera, depths, mission, art) {
-  const objects = []
+function drawObjects(
+  context: CanvasRenderingContext2D,
+  camera: Camera,
+  depths: Float32Array,
+  mission: Mission,
+  art: ReturnType<typeof createArt>,
+) {
+  const objects: Sprite[] = []
   for (const drone of mission.drones) {
     if (!drone.health) continue
     let image = art.drone
@@ -83,7 +108,7 @@ function drawObjects(context, camera, depths, mission, art) {
   }
 
   const { x, y, cos, sin, focal, horizon } = camera
-  const visible = []
+  const visible: Array<Sprite & { depth: number; side: number }> = []
   for (const object of objects) {
     const dx = object.x - x
     const dy = object.y - y
@@ -111,13 +136,13 @@ function drawObjects(context, camera, depths, mission, art) {
   }
 }
 
-function drawScanner(context, width, height, mission, camera) {
+function drawScanner(context: CanvasRenderingContext2D, scanner: HTMLCanvasElement, mission: Mission, camera: Camera) {
   const { tiles, accessCard, exit } = mission.floorPlan
-  const tileSize = Math.max(2, Math.floor(Math.min(width / 104, height / 64)))
-  const left = width - tiles[0].length * tileSize - 15
-  const top = 14
-  context.fillStyle = '#0c1819d9'
-  context.fillRect(left - 4, top - 4, tiles[0].length * tileSize + 8, tiles.length * tileSize + 8)
+  const columns = tiles[0].length
+  const tileSize = Math.floor(Math.min(scanner.width / columns, scanner.height / tiles.length))
+  const left = Math.floor((scanner.width - columns * tileSize) / 2)
+  const top = Math.floor((scanner.height - tiles.length * tileSize) / 2)
+  context.clearRect(0, 0, scanner.width, scanner.height)
   context.fillStyle = '#435b59'
 
   for (const [row, line] of tiles.entries()) {
@@ -140,10 +165,17 @@ function drawScanner(context, width, height, mission, camera) {
   context.stroke()
 }
 
-function drawPlayerView(context, camera, width, height, mission, emitter) {
+function drawPlayerView(
+  context: CanvasRenderingContext2D,
+  camera: Camera,
+  width: number,
+  height: number,
+  mission: Mission,
+  emitter: HTMLCanvasElement,
+) {
   const center = width / 2
   const crosshairY = camera.horizon
-  const scale = Math.min(1.35, height / 170)
+  const scale = Math.min(1.35, height * 0.39 / emitter.height, width * 0.4 / emitter.width)
   const bob = Math.sin(mission.stride * 10) * 2
   const kick = mission.pulse * 64
   const top = height - emitter.height * scale + bob + kick
@@ -151,9 +183,11 @@ function drawPlayerView(context, camera, width, height, mission, emitter) {
   if (mission.pulse) {
     context.globalAlpha = Math.min(1, mission.pulse * 16)
     context.fillStyle = '#96efce'
-    context.fillRect(center - 12 * scale, top + 7 * scale, 24 * scale, 5 * scale)
+    context.fillRect(center - 11 * scale, top + 4 * scale, 22 * scale, 4 * scale)
+    context.fillRect(center - 9 * scale, top - 5 * scale, 3 * scale, 4 * scale)
+    context.fillRect(center + 7 * scale, top - 9 * scale, 2 * scale, 5 * scale)
     context.fillStyle = '#efffd9'
-    context.fillRect(center - 4 * scale, top - 4 * scale, 8 * scale, 20 * scale)
+    context.fillRect(center - 3 * scale, top - 10 * scale, 6 * scale, 22 * scale)
     context.globalAlpha = 1
   }
   context.drawImage(emitter, center - emitter.width * scale / 2, top, emitter.width * scale, emitter.height * scale)
@@ -173,29 +207,30 @@ function drawPlayerView(context, camera, width, height, mission, emitter) {
   context.fillRect(center, crosshairY - 5, 1, 11)
 }
 
-export function createDisplay(canvas) {
+export function createDisplay(canvas: HTMLCanvasElement, scanner: HTMLCanvasElement) {
   const context = canvas.getContext('2d', { alpha: false })
   if (!context) return undefined
 
+  const scannerContext = scanner.getContext('2d')
   const art = createArt()
-  let depths
-  let surface
+  let buffers: { surface: ImageData; depths: Float32Array } | undefined
 
-  return (mission, showControls) => {
+  return (mission: Mission, showControls: boolean) => {
     if (!canvas.clientWidth || !canvas.clientHeight) return
     const ratio = canvas.clientWidth / canvas.clientHeight
     const width = 2 * Math.max(1, Math.floor(Math.min(432, 400 * ratio) / 2))
     const height = 2 * Math.max(1, Math.round(width / ratio / 2))
-    if (!surface || surface.width !== width || surface.height !== height) {
+    if (!buffers || buffers.surface.width !== width || buffers.surface.height !== height) {
       canvas.width = width
       canvas.height = height
       context.imageSmoothingEnabled = false
-      surface = context.createImageData(width, height)
-      depths = new Float32Array(width)
+      buffers = { surface: context.createImageData(width, height), depths: new Float32Array(width) }
     }
 
+    const { surface, depths } = buffers
     const { x, y, angle } = mission.player
-    const focal = Math.max(width / (2 * 0.66), height * 0.72)
+    const portraitFocal = Math.min(height * 0.72, width / (2 * 0.48))
+    const focal = Math.max(width / (2 * 0.66), portraitFocal)
     const camera = { x, y, cos: Math.cos(angle), sin: Math.sin(angle), focal, horizon: height / 2 }
     drawSurfaces(context, surface, camera)
     drawWalls(context, camera, depths, mission.floorPlan.tiles, {
@@ -204,9 +239,7 @@ export function createDisplay(canvas) {
       X: mission.hasCard ? art.unlockedExit : art.lockedExit,
     })
     drawObjects(context, camera, depths, mission, art)
-    if (showControls) {
-      drawPlayerView(context, camera, width, height, mission, art.emitter)
-      drawScanner(context, width, height, mission, camera)
-    }
+    if (showControls) drawPlayerView(context, camera, width, height, mission, art.emitter)
+    if (scannerContext && !scanner.hidden) drawScanner(scannerContext, scanner, mission, camera)
   }
 }

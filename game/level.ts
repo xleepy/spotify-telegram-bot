@@ -1,4 +1,38 @@
-import { createFloorPlan, isWall, tileAt } from './floor-plan.js'
+import { createFloorPlan, isWall, tileAt, type FloorPlan, type Point } from './floor-plan.js'
+
+export interface MissionControls {
+  forward: number
+  strafe: number
+  turn: number
+  fire: boolean
+}
+
+export type MissionResult = 'playing' | 'lost' | 'won'
+
+interface Player extends Point {
+  angle: number
+  health: number
+}
+
+interface Drone extends Point {
+  health: number
+  attackIn: number
+  attackFlash: number
+  hitFlash: number
+}
+
+export interface Mission {
+  readonly floorPlan: FloorPlan
+  readonly player: Player
+  readonly drones: readonly Drone[]
+  hasCard: boolean
+  nearExit: boolean
+  fireCooldown: number
+  pulse: number
+  damageFlash: number
+  elapsed: number
+  stride: number
+}
 
 const PLAYER_SPEED = 3.4
 const PLAYER_RADIUS = 0.2
@@ -6,7 +40,7 @@ const DRONE_RADIUS = 0.27
 const DRONE_ATTACK_RANGE = 2.85
 const DRONE_WINDUP = 0.65
 
-function canOccupy(tiles, x, y, radius) {
+function canOccupy(tiles: FloorPlan['tiles'], x: number, y: number, radius: number) {
   const left = Math.floor(x - radius)
   const right = Math.floor(x + radius)
   const top = Math.floor(y - radius)
@@ -15,13 +49,13 @@ function canOccupy(tiles, x, y, radius) {
     !isWall(tileAt(tiles, left, bottom)) && !isWall(tileAt(tiles, right, bottom))
 }
 
-function move(tiles, actor, dx, dy, radius) {
+function move(tiles: FloorPlan['tiles'], actor: Point, dx: number, dy: number, radius: number) {
   if (canOccupy(tiles, actor.x + dx, actor.y, radius)) actor.x += dx
   if (canOccupy(tiles, actor.x, actor.y + dy, radius)) actor.y += dy
 }
 
 // The ray is (x, y) + (dx, dy) * depth. A ray aimed at a point reaches it at depth 1.
-export function castRay(tiles, x, y, dx, dy) {
+export function castRay(tiles: FloorPlan['tiles'], x: number, y: number, dx: number, dy: number) {
   let column = Math.floor(x)
   let row = Math.floor(y)
   const stepX = dx < 0 ? -1 : 1
@@ -50,11 +84,11 @@ export function castRay(tiles, x, y, dx, dy) {
   }
 }
 
-function hasLineOfSight(tiles, from, to) {
+function hasLineOfSight(tiles: FloorPlan['tiles'], from: Readonly<Point>, to: Readonly<Point>) {
   return castRay(tiles, from.x, from.y, to.x - from.x, to.y - from.y).depth >= 1
 }
 
-export function createMission(floorPlan = createFloorPlan()) {
+export function createMission(floorPlan: FloorPlan = createFloorPlan()): Mission {
   return {
     floorPlan,
     player: { ...floorPlan.entrance, angle: -1.39, health: 100 },
@@ -75,7 +109,7 @@ export function createMission(floorPlan = createFloorPlan()) {
   }
 }
 
-function movePlayer(mission, { forward, strafe, turn }, seconds) {
+function movePlayer(mission: Mission, { forward, strafe, turn }: MissionControls, seconds: number) {
   const { player } = mission
   player.angle += turn
   if (!forward && !strafe) return
@@ -89,12 +123,12 @@ function movePlayer(mission, { forward, strafe, turn }, seconds) {
   mission.stride += Math.hypot(player.x - x, player.y - y)
 }
 
-function firePulse(mission) {
+function firePulse(mission: Mission) {
   const { player, floorPlan } = mission
   const cos = Math.cos(player.angle)
   const sin = Math.sin(player.angle)
   let closestDepth = Infinity
-  let target
+  let target: Drone | undefined
 
   for (const drone of mission.drones) {
     if (!drone.health) continue
@@ -115,7 +149,7 @@ function firePulse(mission) {
   }
 }
 
-function advanceDrone(drone, mission, seconds) {
+function advanceDrone(drone: Drone, mission: Mission, seconds: number) {
   if (!drone.health) return
   drone.hitFlash = Math.max(0, drone.hitFlash - seconds)
   drone.attackFlash = Math.max(0, drone.attackFlash - seconds)
@@ -145,7 +179,7 @@ function advanceDrone(drone, mission, seconds) {
   }
 }
 
-function updateObjective(mission) {
+function updateObjective(mission: Mission) {
   const { player } = mission
   const { accessCard, exit } = mission.floorPlan
   if (Math.hypot(player.x - accessCard.x, player.y - accessCard.y) < 0.48) mission.hasCard = true
@@ -156,7 +190,7 @@ function updateObjective(mission) {
   mission.nearExit = tileDistance === 1 && Math.hypot(player.x - exit.x, player.y - exit.y) < 0.96
 }
 
-export function advanceMission(mission, controls, seconds) {
+export function advanceMission(mission: Mission, controls: MissionControls, seconds: number): MissionResult {
   mission.elapsed += seconds
   mission.fireCooldown = Math.max(0, mission.fireCooldown - seconds)
   mission.pulse = Math.max(0, mission.pulse - seconds)

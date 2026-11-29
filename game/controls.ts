@@ -1,3 +1,19 @@
+import type { MissionControls } from './level.js'
+
+interface ControlOptions {
+  canvas: HTMLCanvasElement
+  joystick: HTMLElement
+  fireButton: HTMLButtonElement
+  onPause: () => void
+}
+
+interface AimDrag {
+  id: number
+  x: number
+  y: number
+  travel: number
+}
+
 const bindings = {
   forward: ['KeyW', 'ArrowUp'],
   backward: ['KeyS', 'ArrowDown'],
@@ -7,19 +23,21 @@ const bindings = {
   turnRight: ['ArrowRight'],
   fire: ['Space'],
 }
+type Action = keyof typeof bindings
+
 const gameKeys = new Set(Object.values(bindings).flat())
-const pointerEnds = ['pointerup', 'pointercancel', 'lostpointercapture']
+const pointerEnds = ['pointerup', 'pointercancel', 'lostpointercapture'] as const
 const mouseTurnPerPixel = 0.0032
 
-export function createControls({ canvas, joystick, fireButton, onPause }) {
-  const keys = new Set()
+export function createControls({ canvas, joystick, fireButton, onPause }: ControlOptions) {
+  const keys = new Set<string>()
   let enabled = false
-  let drag
-  let mouseX
+  let drag: AimDrag | undefined
+  let mouseX: number | undefined
   let mouseLocked = false
   let canLockMouse = typeof canvas.requestPointerLock === 'function'
-  let stickPointer
-  let firePointer
+  let stickPointer: number | undefined
+  let firePointer: number | undefined
   let stickX = 0
   let stickY = 0
   let pendingTurn = 0
@@ -34,7 +52,7 @@ export function createControls({ canvas, joystick, fireButton, onPause }) {
     joystick.style.removeProperty('--stick-y')
   }
 
-  function setEnabled(active) {
+  function setEnabled(active: boolean) {
     enabled = active
     canvas.tabIndex = active ? 0 : -1
     fireButton.disabled = !active
@@ -51,15 +69,15 @@ export function createControls({ canvas, joystick, fireButton, onPause }) {
     if (document.pointerLockElement === canvas) document.exitPointerLock()
   }
 
-  function held(action) {
+  function held(action: Action) {
     return bindings[action].some(code => keys.has(code))
   }
 
-  function axis(positive, negative) {
+  function axis(positive: Action, negative: Action) {
     return Number(held(positive)) - Number(held(negative))
   }
 
-  function read(seconds) {
+  function read(seconds: number): MissionControls {
     const input = {
       forward: axis('forward', 'backward') - stickY,
       strafe: axis('right', 'left') + stickX,
@@ -148,7 +166,7 @@ export function createControls({ canvas, joystick, fireButton, onPause }) {
     })
   }
 
-  function updateJoystick(event) {
+  function updateJoystick(event: PointerEvent) {
     const bounds = joystick.getBoundingClientRect()
     const radius = bounds.width * 0.28
     if (!radius) return
