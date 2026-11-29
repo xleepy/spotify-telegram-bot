@@ -30,6 +30,7 @@ let mission = createMission()
 let mode = 'ready'
 let frame
 let lastFrame
+let fullscreenTimer
 let audioContext
 let soundEnabled = false
 
@@ -111,14 +112,32 @@ function tick(now) {
   }
 }
 
+function waitForFullscreen(milliseconds) {
+  clearTimeout(fullscreenTimer)
+  fullscreenTimer = setTimeout(() => {
+    fullscreenTimer = undefined
+    if (document.hidden || (inTelegram && telegram.isActive === false)) pause()
+  }, milliseconds)
+}
+
+function fullscreenSettled() {
+  if (fullscreenTimer !== undefined) waitForFullscreen(350)
+}
+
+function pauseOnBlur() {
+  if (fullscreenTimer === undefined) pause()
+}
+
 function enterFullscreen() {
   if (inTelegram) {
     if (telegram.isVersionAtLeast('8.0') && !telegram.isFullscreen) {
       telegram.setHeaderColor('#101719')
+      waitForFullscreen(1500)
       telegram.requestFullscreen()
     }
   } else if (document.fullscreenEnabled && !document.fullscreenElement) {
-    void document.documentElement.requestFullscreen().catch(() => {})
+    waitForFullscreen(1500)
+    void document.documentElement.requestFullscreen().then(fullscreenSettled, fullscreenSettled)
   }
 }
 
@@ -143,9 +162,9 @@ function pause() {
 
 playButton.addEventListener('click', play)
 pauseButton.addEventListener('click', pause)
-window.addEventListener('blur', pause)
+window.addEventListener('blur', pauseOnBlur)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) pause()
+  if (document.hidden) pauseOnBlur()
 })
 
 if (window.AudioContext) {
@@ -176,5 +195,7 @@ if (draw) {
 telegram?.ready()
 if (inTelegram) document.documentElement.dataset.telegram = 'true'
 telegram?.expand()
-telegram?.onEvent('deactivated', pause)
+telegram?.onEvent('fullscreenChanged', fullscreenSettled)
+telegram?.onEvent('fullscreenFailed', fullscreenSettled)
+telegram?.onEvent('deactivated', pauseOnBlur)
 if (telegram?.isVersionAtLeast('7.7')) telegram.disableVerticalSwipes()
