@@ -95,7 +95,7 @@ export async function extractMedia(platform: MediaPlatform, url: URL): Promise<M
   if (platform !== 'tiktok') {
     args.push('--format', 'best[ext=mp4]/bestvideo[ext=mp4]+bestaudio/best')
   }
-  if (platform === 'instagram') args.push('--impersonate', 'chrome')
+  if (platform === 'instagram') args.push('--impersonate', 'chrome', '--force-ipv4')
 
   return runYtDlp([...args, '--', sourceUrl.href], undefined, { timeout: 15_000 })
 }

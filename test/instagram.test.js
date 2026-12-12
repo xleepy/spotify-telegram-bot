@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createMediaResult } from '../dist/media.js'
+import ytdlp from 'yt-dlp-exec'
+import { createMediaResult, extractMedia } from '../dist/media.js'
 import { getBestVideoUrl } from '../dist/utils.js'
 
 const reel = new URL('https://www.instagram.com/reel/Dgp_TugKW6e/')
@@ -24,6 +25,22 @@ const thumbnail = 'https://example.com/cover.jpg'
 function instagramResult(info) {
   return createMediaResult('instagram', { thumbnail, ...info }, reel, 'Instagram Video')
 }
+
+test('only Instagram requests IPv4 from yt-dlp', async t => {
+  const exec = t.mock.method(ytdlp, 'exec', async () => ({ stdout: '{}' }))
+  const urls = {
+    instagram: reel,
+    twitter: new URL('https://x.com/example/status/1'),
+    tiktok: new URL('https://www.tiktok.com/@example/video/1'),
+  }
+
+  for (const [platform, url] of Object.entries(urls)) {
+    await extractMedia(platform, url)
+    const [args] = exec.mock.calls.at(-1).arguments
+    assert.deepEqual(args.slice(-2), ['--', url.href])
+    assert.equal(args.includes('--force-ipv4'), platform === 'instagram', platform)
+  }
+})
 
 test('a silent Reel uses the standalone MP4 even when yt-dlp picks a higher DASH stream', () => {
   const result = instagramResult({ ...dash, formats: [silent, dash] })
