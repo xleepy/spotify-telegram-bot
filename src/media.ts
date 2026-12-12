@@ -123,7 +123,7 @@ export function createMediaResult(
   const title = (info.title || defaultTitle).slice(0, 256)
   const postUrl = parseMediaUrl(platform, info.webpage_url || '')?.href ?? url.href
   const username = extractUsernameFromUrl(postUrl) ?? pickUsername(info.uploader_id, info.channel_id)
-  const videoUrl = getBestVideoUrl(info)
+  const videoUrl = getBestVideoUrl(info, { allowSilent: platform === 'instagram' })
   const thumbnail = extractFirstHttpUrl(info.thumbnail)
 
   if (!videoUrl || !thumbnail) return createMediaArticle(title, postUrl, username)

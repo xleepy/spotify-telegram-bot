@@ -63,6 +63,9 @@ export async function makeRequest(url: string, opts: RequestInit) {
 interface VideoFormat {
   url?: string
   protocol?: string
+  container?: string
+  format_id?: string
+  manifest_url?: string
   vcodec?: string
   acodec?: string
   ext?: string
@@ -71,6 +74,7 @@ interface VideoFormat {
 
 export interface VideoInfo extends VideoFormat {
   formats?: VideoFormat[]
+  requested_formats?: VideoFormat[]
 }
 
 function normalizeWhitespace(text: string): string {
@@ -228,8 +232,7 @@ function isDirectMp4(format: VideoFormat): format is VideoFormat & { url: string
     !format.url ||
     (format.protocol !== 'http' && format.protocol !== 'https') ||
     format.ext !== 'mp4' ||
-    format.vcodec === 'none' ||
-    format.acodec === 'none'
+    format.vcodec === 'none'
   ) {
     return false
   }
@@ -244,12 +247,21 @@ function isDirectMp4(format: VideoFormat): format is VideoFormat & { url: string
   }
 }
 
-export function getBestVideoUrl(info: VideoInfo): string | null {
-  if (isDirectMp4(info)) {
-    return info.url
-  }
+function hasOnlySilentFormats(info: VideoInfo): boolean {
+  if (info.requested_formats?.length || (info.acodec && info.acodec !== 'none')) return false
+  return (info.formats ?? []).every(format => format.acodec === 'none')
+}
 
+export function getBestVideoUrl(info: VideoInfo, { allowSilent = false } = {}): string | null {
   const formats = (info.formats ?? []).filter(isDirectMp4)
   formats.sort((a, b) => (b.height ?? 0) - (a.height ?? 0))
-  return formats[0]?.url ?? null
+  const candidates = isDirectMp4(info) ? [info, ...formats] : formats
+  const video = candidates.find(format => format.acodec !== 'none')
+  if (video) return video.url
+
+  if (!allowSilent || !hasOnlySilentFormats(info)) return null
+  const standalone = candidates.find(format =>
+    !format.manifest_url && format.container !== 'mp4_dash' && !format.format_id?.startsWith('dash-')
+  )
+  return standalone?.url ?? null
 }
