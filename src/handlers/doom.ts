@@ -1,6 +1,4 @@
-import type TelegramBot from 'node-telegram-bot-api'
-
-export function createHandler(gameUrl?: string) {
+export function createGameAnswer(gameUrl?: string) {
   const value = gameUrl?.trim()
   if (!value) return undefined
 
@@ -16,13 +14,10 @@ export function createHandler(gameUrl?: string) {
   }
 
   return {
-    matches: (query: string) => query.trim() === '/doom',
-
-    handle: async (_query: string, id: string, bot: TelegramBot) => {
-      await bot.answerInlineQuery(id, [], {
-        cache_time: 0,
-        button: { text: 'Play Zero Signal', web_app: { url: url.href } },
-      })
+    results: [],
+    options: {
+      cache_time: 0,
+      button: { text: 'Play Zero Signal', web_app: { url: url.href } },
     },
   }
 }

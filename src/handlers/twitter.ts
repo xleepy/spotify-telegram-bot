@@ -1,14 +1,7 @@
-import type TelegramBot from 'node-telegram-bot-api'
-import { createMediaResult, extractMedia, parseMediaUrl } from '../media.js'
+import { extractMedia } from '../media.js'
+import { createMediaResult } from '../results.js'
 
-export const handler = {
-  matches: (query: string) => parseMediaUrl('twitter', query) !== null,
-
-  handle: async (query: string, id: string, bot: TelegramBot) => {
-    const url = parseMediaUrl('twitter', query)
-    if (!url) return
-
-    const info = await extractMedia('twitter', url)
-    await bot.answerInlineQuery(id, [createMediaResult('twitter', info, url, 'Twitter Video')])
-  },
+export async function resolveTwitter(url: URL) {
+  const info = await extractMedia('twitter', url)
+  return createMediaResult('twitter', info, url)
 }

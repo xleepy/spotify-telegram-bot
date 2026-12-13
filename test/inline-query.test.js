@@ -1,33 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
-import { handler as twitter } from '../dist/handlers/twitter.js'
-import { handler as instagram } from '../dist/handlers/instagram.js'
-import { handler as tiktok } from '../dist/handlers/tiktok.js'
-import { createHandler as createGame } from '../dist/handlers/doom.js'
-import { createHandler as createSpotify } from '../dist/handlers/spotify.js'
-import spotifyInit from '../dist/api/spotify.js'
-import { normalizeInlineQuery } from '../dist/utils.js'
+import { createInlineResolver } from '../dist/inline-query.js'
 
-const handlers = [
-  createSpotify(await spotifyInit()), twitter, instagram, tiktok, createGame('https://example.com/game/'),
-]
-
-async function query(input) {
-  const text = normalizeInlineQuery(input)
-  const handler = handlers.find(h => h.matches(text))
-  if (!handler) return
-
-  const answers = []
-  await handler.handle(text, 'query', {
-    async answerInlineQuery(id, results, options) {
-      assert.equal(id, 'query')
-      answers.push({ results, options })
-    },
-  })
-  assert.equal(answers.length, 1)
-  return answers[0]
-}
+const query = createInlineResolver('https://example.com/game/')
 
 const video = {
   title: 'Weekend 🎬',
@@ -116,12 +92,7 @@ test('unsupported and ambiguous queries never contact an upstream service', asyn
 
 test('a tweet with no video currently fails before answering', async t => {
   t.mock.method(ytdlp, 'exec', async () => { throw new Error('No video could be found') })
-  const answerInlineQuery = t.mock.fn()
-  await assert.rejects(
-    twitter.handle('https://x.com/jack/status/20', 'query', { answerInlineQuery }),
-    /No video could be found/,
-  )
-  assert.equal(answerInlineQuery.mock.callCount(), 0)
+  await assert.rejects(query('https://x.com/jack/status/20'), /No video could be found/)
 })
 
 test('a TikTok gallery currently mislabels its music as a video', async t => {
@@ -140,4 +111,31 @@ test('an X playlist currently loses its individual video entries', async t => {
   extract(t, { _type: 'playlist', entries: [video, video] })
   const { results } = await query('https://x.com/alice/status/123')
   assert.deepEqual(results.map(result => result.type), ['article'])
+})
+
+test('short TikTok links keep the valid author when the first username is malformed', async t => {
+  const exec = extract(t, video)
+  const authors = [{ unique_id: '', uniqueId: 'alice' }, { unique_id: 123, uniqueId: 'bob' }]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    code: 0, data: { title: 42, author: authors.shift(), play: '/clip.mp4', cover: '/cover.jpg' },
+  }))
+  for (const username of ['alice', 'bob']) {
+    const { results: [result] } = await query('https://vm.tiktok.com/AbC123/')
+    assert.equal(result.title, 'TikTok Video')
+    assert.equal(result.caption.split('\n')[1], `@${username}`)
+  }
+  assert.equal(exec.mock.callCount(), 0)
+})
+
+test('upstream failures log the source without disclosing raw error details', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+  t.mock.method(ytdlp, 'exec', async () => { throw new Error('private data') })
+  for (const url of ['https://vm.tiktok.com/AbC123/', 'https://www.instagram.com/reel/abc/']) {
+    const { results: [result] } = await query(url)
+    assert.equal(result.type, 'article')
+  }
+  assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), ['TikWM', 'tiktok', 'instagram'])
+  assert.equal(log.mock.calls[0].arguments[1].status, 503)
+  assert.doesNotMatch(JSON.stringify(log.mock.calls), /private data/)
 })

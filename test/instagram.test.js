@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
-import { createMediaResult, extractMedia } from '../dist/media.js'
+import { createMediaResult } from '../dist/results.js'
+import { extractMedia } from '../dist/media.js'
 import { getBestVideoUrl } from '../dist/utils.js'
 
 const reel = new URL('https://www.instagram.com/reel/Dgp_TugKW6e/')
@@ -23,7 +24,7 @@ const audio = { ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.5' }
 const thumbnail = 'https://example.com/cover.jpg'
 
 function instagramResult(info) {
-  return createMediaResult('instagram', { thumbnail, ...info }, reel, 'Instagram Video')
+  return createMediaResult('instagram', { thumbnail, ...info }, reel)
 }
 
 test('only Instagram requests IPv4 from yt-dlp', async t => {
@@ -69,5 +70,5 @@ test('a silent Reel still needs a standalone video and a thumbnail', () => {
 test('other platforms still reject silent MP4s', () => {
   assert.equal(getBestVideoUrl(silent), null)
   const tweet = new URL('https://x.com/example/status/1')
-  assert.equal(createMediaResult('twitter', { ...silent, thumbnail }, tweet, 'Video').type, 'article')
+  assert.equal(createMediaResult('twitter', { ...silent, thumbnail }, tweet).type, 'article')
 })

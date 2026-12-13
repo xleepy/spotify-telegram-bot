@@ -34,32 +34,6 @@ interface RichCaption {
   caption_entities?: MessageEntity[];
 }
 
-export async function makeRequest(url: string, opts: RequestInit) {
-  const response = await fetch(url, opts);
-  if (response.ok) {
-    return response.json();
-  }
-  const text = await response.text();
-
-  const { statusText, status } = response;
-
-  let error: any;
-
-  try {
-    const json = JSON.parse(text);
-    error = new Error();
-    error.message = json || `${status} - ${statusText}`;
-    error.code = status;
-    error.url = response.url;
-  } catch (err) {
-    error = new Error(`${status} ${statusText} ${text}`);
-    error.response = response;
-    error.responseText = text;
-  }
-  error.status = status;
-  return error;
-}
-
 interface VideoFormat {
   url?: string
   protocol?: string
@@ -92,7 +66,8 @@ function truncateText(text: string, maxLength: number): string {
 }
 
 function normalizeUsername(username?: string): string | null {
-  const trimmed = username?.trim().replace(/^@+/, '');
+  if (typeof username !== 'string') return null
+  const trimmed = username.trim().replace(/^@+/, '');
   if (!trimmed || !/^[a-zA-Z0-9._]{1,64}$/.test(trimmed)) {
     return null;
   }
@@ -137,7 +112,8 @@ export function extractFirstHttpUrl(
   ...values: Array<string | undefined>
 ): string {
   for (const value of values) {
-    const match = value?.match(/https?:\/\/[^\s"'<>]+/);
+    if (typeof value !== 'string') continue
+    const match = value.match(/https?:\/\/[^\s"'<>]+/);
     const url = normalizeHttpUrl(match?.[0] ?? value);
     if (url) {
       return url;
