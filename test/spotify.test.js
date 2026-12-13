@@ -52,3 +52,62 @@ test('concurrent 401s share one token refresh and retry each request once', asyn
     assert.match(result.input_message_content.message_text, /<b>X, &lt;Y&gt;: A &amp; B<\/b>/)
   }
 })
+
+test('Spotify rejects malformed items and never embeds unexpected markup in links', async t => {
+  const data = [
+    { name: 12, artists: [], album: {} },
+    { name: 'Song', artists: [{}], album: {} },
+    {
+      name: 'Song',
+      artists: [],
+      album: { images: [{ url: 'javascript:example()' }] },
+      external_urls: { spotify: 'https://example.com/"bad' },
+    },
+  ]
+  t.mock.method(globalThis, 'fetch', async url => url === tokenUrl
+    ? Response.json({ access_token: 'fresh' })
+    : Response.json(data.shift()))
+
+  await assert.rejects(resolveSpotify(track), { name: 'SpotifyDataError' })
+  await assert.rejects(resolveSpotify(track), { name: 'SpotifyDataError' })
+  const result = await resolveSpotify(track)
+  assert.equal(result.thumbnail_url, undefined)
+  assert.equal(result.input_message_content.link_preview_options.url, track.href)
+  assert.doesNotMatch(result.input_message_content.message_text, /example.com/)
+})
+
+test('Spotify reports HTTP status and retry delay without logging response data', async t => {
+  t.mock.method(globalThis, 'fetch', async url => url === tokenUrl
+    ? Response.json({ access_token: 'fresh' })
+    : new Response('private response', { status: 429, headers: { 'Retry-After': '60' } }))
+
+  await assert.rejects(resolveSpotify(track), {
+    name: 'SpotifyHttpError',
+    message: 'Spotify returned HTTP 429',
+    status: 429,
+    retryAfter: 60,
+  })
+})
+
+test('one cancellation does not interrupt the other request during a token refresh', async t => {
+  const controller = new AbortController()
+  let completed = 0
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === tokenUrl) {
+      controller.abort()
+      assert.equal(options.signal.aborted, false)
+      return Response.json({ access_token: 'replacement' })
+    }
+    if (options.headers.Authorization !== 'Bearer replacement') {
+      return new Response(null, { status: 401 })
+    }
+    completed++
+    return Response.json({ name: 'A', artists: [], album: {} })
+  })
+
+  const first = resolveSpotify(track, controller.signal)
+  const second = resolveSpotify(track)
+  await assert.rejects(first, { name: 'AbortError' })
+  assert.equal((await second).title, 'A')
+  assert.equal(completed, 1)
+})

@@ -1,5 +1,8 @@
 import ytdlp from 'yt-dlp-exec'
+import { withTimeout } from './timeout.js'
 import { parseMediaUrl, type MediaPlatform } from './urls.js'
+
+export class NoVideoError extends Error {}
 
 export type MediaInfo = Awaited<ReturnType<typeof ytdlp>> & { _type?: string }
 
@@ -7,13 +10,13 @@ export type MediaInfo = Awaited<ReturnType<typeof ytdlp>> & { _type?: string }
 const runYtDlp = ytdlp as (
   args: string | string[],
   flags?: Parameters<typeof ytdlp>[1],
-  options?: Parameters<typeof ytdlp>[2],
+  options?: Parameters<typeof ytdlp>[2] & { signal?: AbortSignal },
 ) => Promise<MediaInfo>
 
-async function resolveInstagramShare(url: URL): Promise<URL> {
+async function resolveInstagramShare(url: URL, signal?: AbortSignal): Promise<URL> {
   const response = await fetch(url, {
     redirect: 'manual',
-    signal: AbortSignal.timeout(4_000),
+    signal: withTimeout(4_000, signal),
   })
   const location = response.headers.get('location')
   await response.body?.cancel()
@@ -28,11 +31,12 @@ async function resolveInstagramShare(url: URL): Promise<URL> {
   return target
 }
 
-export async function extractMedia(platform: MediaPlatform, url: URL): Promise<MediaInfo> {
+export async function extractMedia(platform: MediaPlatform, url: URL, signal?: AbortSignal): Promise<MediaInfo> {
+  signal?.throwIfAborted()
   const validatedUrl = parseMediaUrl(platform, url.href)
   if (!validatedUrl) throw new Error('Unsupported media URL')
   const sourceUrl = platform === 'instagram' && validatedUrl.pathname.startsWith('/share/')
-    ? await resolveInstagramShare(validatedUrl)
+    ? await resolveInstagramShare(validatedUrl, signal)
     : validatedUrl
 
   const args = [
@@ -45,5 +49,17 @@ export async function extractMedia(platform: MediaPlatform, url: URL): Promise<M
   }
   if (platform === 'instagram') args.push('--impersonate', 'chrome', '--force-ipv4')
 
-  return runYtDlp([...args, '--', sourceUrl.href], undefined, { timeout: 15_000 })
+  signal?.throwIfAborted()
+  const info = await runYtDlp([...args, '--', sourceUrl.href], undefined, {
+    timeout: 15_000,
+    signal,
+  }).catch((error: unknown) => {
+    if (error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' &&
+      /No video could be found|There is no video in this post/.test(error.stderr)) {
+      throw new NoVideoError()
+    }
+    throw error
+  })
+  if (!info || typeof info !== 'object') throw new Error('Invalid extractor response')
+  return info
 }

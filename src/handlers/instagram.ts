@@ -1,11 +1,10 @@
 import { extractMedia } from '../media.js'
 import { createMediaArticle, createMediaResult } from '../results.js'
 
-export async function resolveInstagram(url: URL) {
-  const info = await extractMedia('instagram', url).catch(() => undefined)
-  if (!info) return createMediaArticle('Cannot fetch this Instagram post.', url.href)
+export async function resolveInstagram(url: URL, signal?: AbortSignal) {
+  const info = await extractMedia('instagram', url, signal)
   if (info._type === 'playlist') {
     return createMediaArticle('Cannot fetch carousels — only single videos are supported.', url.href)
   }
-  return createMediaResult('instagram', info, url)
+  return createMediaResult('instagram', info, url, signal)
 }

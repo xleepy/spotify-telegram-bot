@@ -1,7 +1,7 @@
 import { extractMedia } from '../media.js'
 import { createMediaResult } from '../results.js'
 
-export async function resolveTwitter(url: URL) {
-  const info = await extractMedia('twitter', url)
-  return createMediaResult('twitter', info, url)
+export async function resolveTwitter(url: URL, signal?: AbortSignal) {
+  const info = await extractMedia('twitter', url, signal)
+  return createMediaResult('twitter', info, url, signal)
 }

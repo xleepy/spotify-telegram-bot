@@ -4,7 +4,10 @@ import { resolveInstagram } from './handlers/instagram.js'
 import { resolveSpotify } from './handlers/spotify.js'
 import { resolveTikTok } from './handlers/tiktok.js'
 import { resolveTwitter } from './handlers/twitter.js'
-import { parseSource } from './urls.js'
+import { NoVideoError } from './media.js'
+import { logFailure } from './failures.js'
+import { createMediaArticle } from './results.js'
+import { parseSource, type Source } from './urls.js'
 import { normalizeInlineQuery } from './utils.js'
 
 export type InlineAnswer = {
@@ -19,16 +22,34 @@ const sources = {
   tiktok: resolveTikTok,
 }
 
+export function linkAnswer(source: Source, reason = 'Cannot load this post. Open the original.'): InlineAnswer {
+  return {
+    results: [createMediaArticle(reason, source.url.href)],
+    options: { cache_time: 0 },
+  }
+}
+
 export function createInlineResolver(gameUrl?: string) {
   const game = createGameAnswer(gameUrl)
 
-  return async (query: string): Promise<InlineAnswer | undefined> => {
+  return async (query: string, signal?: AbortSignal): Promise<InlineAnswer | undefined> => {
     const text = normalizeInlineQuery(query)
     if (text === '/doom') return game
 
     const source = parseSource(text)
     if (!source) return
-    const result = await sources[source.platform](source.url)
-    return { results: [result] }
+    try {
+      const result = await sources[source.platform](source.url, signal)
+      const linkOnly = result.type === 'article' && source.platform !== 'spotify'
+      return { results: [result], options: linkOnly ? { cache_time: 0 } : undefined }
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof NoVideoError) return linkAnswer(source, 'This post has no video.')
+      logFailure(source.platform, error)
+      if (error instanceof Error && 'status' in error && error.status === 429) {
+        return linkAnswer(source, 'Rate limit reached. Try again later.')
+      }
+      return linkAnswer(source)
+    }
   }
 }

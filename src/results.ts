@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { InlineQueryResultArticle, InlineQueryResultVideo } from 'node-telegram-bot-api'
+import { findAvailableVideo } from './media-probe.js'
 import type { MediaInfo } from './media.js'
 import { parseMediaUrl, type MediaPlatform } from './urls.js'
 import {
   createPostCaption,
   extractFirstHttpUrl,
   extractUsernameFromUrl,
-  getBestVideoUrl,
+  getVideoCandidates,
   pickUsername,
 } from './utils.js'
 
@@ -42,26 +43,35 @@ export function createVideoResult(post: {
   }
 }
 
-export function createMediaResult(
+export function mediaTitle(value: unknown, fallback: string) {
+  const title = typeof value === 'string' && value.trim() ? value.trim() : fallback
+  return title.slice(0, 256).replace(/[\uD800-\uDBFF]$/, '')
+}
+
+export async function createMediaResult(
   platform: MediaPlatform,
   info: MediaInfo,
   url: URL,
-): InlineQueryResultArticle | InlineQueryResultVideo {
+  signal?: AbortSignal,
+): Promise<InlineQueryResultArticle | InlineQueryResultVideo> {
   const defaultTitle = { instagram: 'Instagram Video', twitter: 'Twitter Video', tiktok: 'TikTok Video' }
-  const title = (info.title || defaultTitle[platform]).slice(0, 256)
-  const postUrl = platform === 'tiktok' ? url.href : parseMediaUrl(platform, info.webpage_url || '')?.href ?? url.href
+  const title = mediaTitle(info.title, defaultTitle[platform])
+  const postUrl = platform !== 'tiktok' && typeof info.webpage_url === 'string'
+    ? parseMediaUrl(platform, info.webpage_url)?.href ?? url.href
+    : url.href
   const username = extractUsernameFromUrl(postUrl) ?? pickUsername(info.uploader_id, info.channel_id)
-  const video = getBestVideoUrl(info, { allowSilent: platform === 'instagram' })
+  const candidates = getVideoCandidates(info, { allowSilent: platform === 'instagram' })
   const thumbnail = extractFirstHttpUrl(info.thumbnail)
 
-  if (video && thumbnail) {
+  const video = await findAvailableVideo(candidates, thumbnail, signal)
+  if (video) {
     return createVideoResult({ title, url: postUrl, username, video, thumbnail })
   }
 
   const article = createMediaArticle(title, postUrl, username)
   if (platform === 'tiktok') {
     article.description = info.uploader || info.channel || defaultTitle.tiktok
-    if (thumbnail) article.thumbnail_url = thumbnail
+    if (thumbnail && !candidates.length) article.thumbnail_url = thumbnail
   }
   return article
 }
