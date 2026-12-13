@@ -2,7 +2,12 @@ import { withTimeout } from '../timeout.js'
 import { parseMediaUrl } from '../urls.js'
 import { pickUsername } from '../utils.js'
 
-export async function getTwitterAttachment(id: string, slot: string, signal?: AbortSignal) {
+export function twitterAttachment(url: URL) {
+  const match = url.pathname.match(/\/(\d+)\/video\/(\d+)\/?$/)
+  if (match) return { id: match[1], slot: match[2] }
+}
+
+export async function getTwitterAttachment({ id, slot }: { id: string, slot: string }, signal?: AbortSignal) {
   const endpoint = new URL('https://cdn.syndication.twimg.com/tweet-result')
   endpoint.searchParams.set('id', id)
   endpoint.searchParams.set('token', (Number(id) / 1e15 * Math.PI).toString(36).replace(/[0.]/g, ''))
@@ -20,7 +25,8 @@ export async function getTwitterAttachment(id: string, slot: string, signal?: Ab
   if (media?.type !== 'video' && media?.type !== 'animated_gif') return
   if (typeof media.expanded_url === 'string') {
     const target = parseMediaUrl('twitter', media.expanded_url)
-    if (!target?.pathname.endsWith(`/status/${id}/video/${slot}`)) return
+    const expanded = target && twitterAttachment(target)
+    if (expanded?.id !== id || expanded.slot !== slot) return
   }
   const thumbnail = media.media_url_https
   const variants = media.video_info?.variants
