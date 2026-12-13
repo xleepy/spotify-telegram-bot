@@ -1,30 +1,39 @@
-import { makeRequest } from '../utils.js';
+const REQUEST_TIMEOUT_MS = 4_000
 
-const REQUEST_TIMEOUT_MS = 4000
+let token: Promise<string> | undefined
 
-let token: string | null = null
-let tokenRequest: Promise<string> | null = null
+class SpotifyHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Spotify returned HTTP ${status}`)
+  }
+}
 
-async function authenticateSpotify() {
+async function requestJson(url: string, options: RequestInit) {
+  const response = await fetch(url, {
+    ...options,
+    signal: options.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new SpotifyHttpError(response.status)
+  }
+  return response.json()
+}
+
+async function authenticateSpotify(): Promise<string> {
   const { CLIENT_ID, CLIENT_SECRET } = process.env
   if (!CLIENT_ID || !CLIENT_SECRET) {
     throw new Error('Spotify client credentials are missing')
   }
 
-  const response = await makeRequest('https://accounts.spotify.com/api/token', {
+  const response = await requestJson('https://accounts.spotify.com/api/token', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
       Authorization: `Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')}`,
     },
     body: 'grant_type=client_credentials',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
-
-  if (response instanceof Error) {
-    const status = 'status' in response ? ` (HTTP ${response.status})` : ''
-    throw new Error(`Spotify authentication failed${status}`)
-  }
   const accessToken = response?.access_token
   if (
     typeof accessToken !== 'string' ||
@@ -36,56 +45,50 @@ async function authenticateSpotify() {
   return accessToken
 }
 
-async function getToken() {
-  if (token) return token
-
-  tokenRequest ??= authenticateSpotify()
-    .then((accessToken) => {
-      token = accessToken
-      return accessToken
-    })
-    .finally(() => {
-      tokenRequest = null
-    })
-
-  return tokenRequest
+function getToken() {
+  token ??= authenticateSpotify().catch(error => {
+    token = undefined
+    throw error
+  })
+  return token
 }
 
-async function fetchWithReauth(url: string) {
-  const request = (accessToken: string) =>
-    makeRequest(url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
+interface SpotifyImage {
+  url: string
+  width?: number
+  height?: number
+}
 
-  const accessToken = await getToken()
-  let response = await request(accessToken)
-  if (response instanceof Error && 'status' in response && response.status === 401) {
-    if (token === accessToken) token = null
-    response = await request(await getToken())
+interface WebApiItem {
+  name: string
+  artists?: { name: string }[]
+  album?: { images: SpotifyImage[] }
+  images?: SpotifyImage[]
+}
+
+async function getWebApiItem(path: string, signal?: AbortSignal): Promise<WebApiItem> {
+  const request = (accessToken: string) => requestJson(`https://api.spotify.com/v1${path}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal,
+  })
+
+  const currentToken = getToken()
+  const accessToken = await currentToken
+  try {
+    return await request(accessToken)
+  } catch (error) {
+    if (!(error instanceof SpotifyHttpError) || error.status !== 401) throw error
+    if (token === currentToken) token = undefined
+    return request(await getToken())
   }
-
-  if (response instanceof Error) throw response
-  return response
 }
 
-async function init() {
-  const createSpotifyRequest = (path: string) =>
-    fetchWithReauth(`https://api.spotify.com/v1${path}`);
-
-  const getPlaylistById = (id: string) =>
-    createSpotifyRequest(`/playlists/${id}`);
-
-  const getAlbumInfoById = (id: string) =>
-    createSpotifyRequest(`/albums/${id}`);
-
-  const getTrackInfoById = (id = '') => createSpotifyRequest(`/tracks/${id}`);
-
+export async function getSpotifyMetadata(url: URL, signal?: AbortSignal) {
+  const [, type, id] = url.pathname.split('/')
+  const item = await getWebApiItem(`/${type}s/${id}`, signal)
   return {
-    getAlbumInfoById,
-    getTrackInfoById,
-    getPlaylistById,
-  };
+    name: item.name,
+    artists: item.artists?.map(artist => artist.name) ?? [],
+    image: (item.album?.images ?? item.images)?.[0],
+  }
 }
-
-export default init;

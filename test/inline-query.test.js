@@ -1,33 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
-import { handler as twitter } from '../dist/handlers/twitter.js'
-import { handler as instagram } from '../dist/handlers/instagram.js'
-import { handler as tiktok } from '../dist/handlers/tiktok.js'
-import { createHandler as createGame } from '../dist/handlers/doom.js'
-import { createHandler as createSpotify } from '../dist/handlers/spotify.js'
-import spotifyInit from '../dist/api/spotify.js'
-import { normalizeInlineQuery } from '../dist/utils.js'
+import { createInlineResolver } from '../dist/inline-query.js'
 
-const handlers = [
-  createSpotify(await spotifyInit()), twitter, instagram, tiktok, createGame('https://example.com/game/'),
-]
-
-async function query(input) {
-  const text = normalizeInlineQuery(input)
-  const handler = handlers.find(h => h.matches(text))
-  if (!handler) return
-
-  const answers = []
-  await handler.handle(text, 'query', {
-    async answerInlineQuery(id, results, options) {
-      assert.equal(id, 'query')
-      answers.push({ results, options })
-    },
-  })
-  assert.equal(answers.length, 1)
-  return answers[0]
-}
+const query = createInlineResolver('https://example.com/game/')
 
 const video = {
   title: 'Weekend 🎬',
