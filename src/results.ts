@@ -42,13 +42,18 @@ export function createVideoResult(post: {
   }
 }
 
+export function mediaTitle(value: unknown, fallback: string) {
+  const title = typeof value === 'string' && value.trim() ? value.trim() : fallback
+  return title.slice(0, 256).replace(/[\uD800-\uDBFF]$/, '')
+}
+
 export function createMediaResult(
   platform: MediaPlatform,
   info: MediaInfo,
   url: URL,
 ): InlineQueryResultArticle | InlineQueryResultVideo {
   const defaultTitle = { instagram: 'Instagram Video', twitter: 'Twitter Video', tiktok: 'TikTok Video' }
-  const title = (info.title || defaultTitle[platform]).slice(0, 256)
+  const title = mediaTitle(info.title, defaultTitle[platform])
   const postUrl = platform === 'tiktok' ? url.href : parseMediaUrl(platform, info.webpage_url || '')?.href ?? url.href
   const username = extractUsernameFromUrl(postUrl) ?? pickUsername(info.uploader_id, info.channel_id)
   const video = getBestVideoUrl(info, { allowSilent: platform === 'instagram' })

@@ -96,11 +96,13 @@ test('a tweet with no video currently fails before answering', async t => {
 })
 
 test('a TikTok gallery currently mislabels its music as a video', async t => {
+  const exec = extract(t, video)
   const music = 'https://v16.tiktokcdn.com/music.mp3'
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     code: 0, data: { play: music, music, images: ['/photo'], cover: '/cover.webp' },
   }))
   const { results: [result] } = await query('https://www.tiktok.com/@alice/photo/123')
+  assert.equal(exec.mock.callCount(), 0)
   assert.equal(result.video_url, music)
   assert.equal(result.mime_type, 'video/mp4')
 })
@@ -109,4 +111,31 @@ test('an X playlist currently loses its individual video entries', async t => {
   extract(t, { _type: 'playlist', entries: [video, video] })
   const { results } = await query('https://x.com/alice/status/123')
   assert.deepEqual(results.map(result => result.type), ['article'])
+})
+
+test('short TikTok links keep the valid author when the first username is malformed', async t => {
+  const exec = extract(t, video)
+  const authors = [{ unique_id: '', uniqueId: 'alice' }, { unique_id: 123, uniqueId: 'bob' }]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    code: 0, data: { title: 42, author: authors.shift(), play: '/clip.mp4', cover: '/cover.jpg' },
+  }))
+  for (const username of ['alice', 'bob']) {
+    const { results: [result] } = await query('https://vm.tiktok.com/AbC123/')
+    assert.equal(result.title, 'TikTok Video')
+    assert.equal(result.caption.split('\n')[1], `@${username}`)
+  }
+  assert.equal(exec.mock.callCount(), 0)
+})
+
+test('upstream failures log the source without disclosing raw error details', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+  t.mock.method(ytdlp, 'exec', async () => { throw new Error('private data') })
+  for (const url of ['https://vm.tiktok.com/AbC123/', 'https://www.instagram.com/reel/abc/']) {
+    const { results: [result] } = await query(url)
+    assert.equal(result.type, 'article')
+  }
+  assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), ['TikWM', 'tiktok', 'instagram'])
+  assert.equal(log.mock.calls[0].arguments[1].status, 503)
+  assert.doesNotMatch(JSON.stringify(log.mock.calls), /private data/)
 })

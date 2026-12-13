@@ -1,3 +1,5 @@
+import { pickUsername } from '../utils.js'
+
 const TIKWM_ORIGIN = 'https://www.tikwm.com'
 const TIKWM_TIMEOUT_MS = 5_000
 
@@ -36,7 +38,7 @@ export async function getTikwmPost(url: URL) {
   })
   if (!response.ok) {
     await response.body?.cancel()
-    return
+    throw Object.assign(new Error('TikWM request failed'), { status: response.status })
   }
 
   const payload: TikwmResponse | null = await response.json()
@@ -45,5 +47,11 @@ export async function getTikwmPost(url: URL) {
   const { play, wmplay, hdplay, cover, title, author } = payload.data
   const video = resolveTikwmUrl(hdplay) ?? resolveTikwmUrl(play) ?? resolveTikwmUrl(wmplay)
   const thumbnail = resolveTikwmUrl(cover)
-  if (video && thumbnail) return { title, author, video, thumbnail }
+  if (!video || !thumbnail) return
+  return {
+    video,
+    thumbnail,
+    title: typeof title === 'string' && title.trim() ? title : author?.nickname,
+    author: pickUsername(author?.unique_id, author?.uniqueId),
+  }
 }

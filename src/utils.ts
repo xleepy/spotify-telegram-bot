@@ -66,7 +66,8 @@ function truncateText(text: string, maxLength: number): string {
 }
 
 function normalizeUsername(username?: string): string | null {
-  const trimmed = username?.trim().replace(/^@+/, '');
+  if (typeof username !== 'string') return null
+  const trimmed = username.trim().replace(/^@+/, '');
   if (!trimmed || !/^[a-zA-Z0-9._]{1,64}$/.test(trimmed)) {
     return null;
   }
@@ -111,7 +112,8 @@ export function extractFirstHttpUrl(
   ...values: Array<string | undefined>
 ): string {
   for (const value of values) {
-    const match = value?.match(/https?:\/\/[^\s"'<>]+/);
+    if (typeof value !== 'string') continue
+    const match = value.match(/https?:\/\/[^\s"'<>]+/);
     const url = normalizeHttpUrl(match?.[0] ?? value);
     if (url) {
       return url;
