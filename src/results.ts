@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { InlineQueryResultArticle, InlineQueryResultVideo } from 'node-telegram-bot-api'
 import { findAvailableVideo } from './media-probe.js'
-import type { MediaInfo } from './media.js'
+import { MAX_RESULTS, type MediaInfo } from './media.js'
 import { parseMediaUrl, type MediaPlatform } from './urls.js'
 import {
   createPostCaption,
@@ -74,4 +74,32 @@ export async function createMediaResult(
     if (thumbnail && !candidates.length) article.thumbnail_url = thumbnail
   }
   return article
+}
+
+export async function createPostResults(
+  platform: 'instagram' | 'twitter',
+  info: MediaInfo,
+  url: URL,
+  signal?: AbortSignal,
+) {
+  if (info._type !== 'playlist') {
+    return [await createMediaResult(platform, info, url, signal)]
+  }
+
+  const entries = Array.isArray(info.entries) ? info.entries.slice(0, MAX_RESULTS) : []
+  const videos: InlineQueryResultVideo[] = []
+  const batchSize = 3
+  for (let i = 0; i < entries.length; i += batchSize) {
+    signal?.throwIfAborted()
+    const batch = entries.slice(i, i + batchSize).filter(entry => entry && typeof entry === 'object')
+    const results = await Promise.allSettled(batch.map(entry =>
+      createMediaResult(platform, entry, url, signal),
+    ))
+    signal?.throwIfAborted()
+    for (const result of results) {
+      if (result.status === 'fulfilled' && 'video_url' in result.value) videos.push(result.value)
+    }
+  }
+
+  return videos.length ? videos : [createMediaArticle('No available videos in this post.', url.href)]
 }

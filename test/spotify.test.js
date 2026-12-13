@@ -111,3 +111,50 @@ test('one cancellation does not interrupt the other request during a token refre
   assert.equal((await second).title, 'A')
   assert.equal(completed, 1)
 })
+
+const playlist = parseSource('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=test').url
+
+test('a public playlist uses oEmbed without authentication and ignores embedded HTML', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const request = new URL(url)
+    assert.equal(request.origin + request.pathname, 'https://open.spotify.com/oembed')
+    assert.equal(request.searchParams.get('url'), playlist.href)
+    assert.equal(options.headers, undefined)
+    return Response.json({
+      title: 'Hits & More',
+      thumbnail_url: cover.url,
+      thumbnail_width: 300,
+      html: '<iframe>ignored</iframe>',
+    })
+  })
+
+  const result = await resolveSpotify(playlist)
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(result.title, 'Hits & More')
+  assert.equal(result.thumbnail_width, 300)
+  assert.equal(result.input_message_content.message_text,
+    `<b>Hits &amp; More</b>\n<a href="${playlist.href}">Spotify</a>`)
+})
+
+test('a missing oEmbed playlist can still use the Web API', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === tokenUrl) return Response.json({ access_token: 'fresh' })
+    if (url.startsWith('https://open.spotify.com/oembed?')) {
+      return new Response(null, { status: 404 })
+    }
+    const request = new URL(url)
+    assert.equal(request.pathname, '/v1/playlists/37i9dQZF1DXcBWIGoYBM5M')
+    assert.equal(request.searchParams.get('fields'), 'name,images')
+    return Response.json({ name: 'Playlist', images: [cover] })
+  })
+
+  const result = await resolveSpotify(playlist)
+  assert.equal(result.title, 'Playlist')
+  assert.equal(result.thumbnail_url, cover.url)
+})
+
+test('a rate limited oEmbed request does not trigger a second request', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 429 }))
+  await assert.rejects(resolveSpotify(playlist), { status: 429 })
+  assert.equal(fetch.mock.callCount(), 1)
+})

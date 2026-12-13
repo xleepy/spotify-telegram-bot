@@ -4,7 +4,16 @@ import { parseMediaUrl, type MediaPlatform } from './urls.js'
 
 export class NoVideoError extends Error {}
 
-export type MediaInfo = Awaited<ReturnType<typeof ytdlp>> & { _type?: string }
+export type MediaInfo = Awaited<ReturnType<typeof ytdlp>> & {
+  _type?: string
+  entries?: MediaInfo[]
+}
+
+export const MAX_RESULTS = 50
+
+export function selectsVideo(url: URL) {
+  return /\/video\/\d+\/?$/.test(url.pathname)
+}
 
 // The wrapper accepts an argv array at runtime, but its declaration only accepts a URL string.
 const runYtDlp = ytdlp as (
@@ -44,10 +53,17 @@ export async function extractMedia(platform: MediaPlatform, url: URL, signal?: A
     '--no-update', '--dump-single-json', '--no-warnings',
     '--use-extractors', platform === 'tiktok' ? 'tiktok,vm.tiktok' : platform,
   ]
+  if (platform === 'twitter' && selectsVideo(sourceUrl)) {
+    args.push('--no-playlist')
+  } else {
+    args.push('--playlist-end', String(MAX_RESULTS))
+  }
   if (platform !== 'tiktok') {
     args.push('--format', 'best[ext=mp4]/bestvideo[ext=mp4]+bestaudio/best')
   }
-  if (platform === 'instagram') args.push('--impersonate', 'chrome', '--force-ipv4')
+  if (platform === 'instagram') {
+    args.push('--impersonate', 'chrome', '--force-ipv4', '--ignore-no-formats-error')
+  }
 
   signal?.throwIfAborted()
   const info = await runYtDlp([...args, '--', sourceUrl.href], undefined, {

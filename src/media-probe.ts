@@ -39,7 +39,8 @@ function matchesHeaders(response: Response, type: MediaType) {
     size = range[1]
   }
 
-  if (type !== 'video/mp4' || !size || size === '*') return true
+  if (!size || size === '*') return true
+  if (type === 'image/jpeg') return Number(size) <= 5 * 1024 * 1024
   return Number(size) >= MP4_PREFIX_BYTES && Number(size) <= MAX_VIDEO_BYTES
 }
 
@@ -114,4 +115,10 @@ export async function findAvailableVideo(
     if (available) return candidate
   }
   return undefined
+}
+
+export async function isAvailablePhoto(url: string, signal?: AbortSignal) {
+  const available = await probe(url, 'image/jpeg', withTimeout(PROBE_TIMEOUT_MS, signal))
+  signal?.throwIfAborted()
+  return available
 }
