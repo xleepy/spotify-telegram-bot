@@ -227,7 +227,7 @@ test('X counts photos when selecting a video and never substitutes media from a 
   const second = {
     type: 'video',
     media_url_https: video.thumbnail,
-    expanded_url: url,
+    expanded_url: 'https://twitter.com/statuses/123/video/2/',
     video_info: { variants: [
       { content_type: 'video/mp4', bitrate: 300, url: 'https://video.twimg.com/low.mp4' },
       { content_type: 'video/mp4', bitrate: 900, url: video.url },

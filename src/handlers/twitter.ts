@@ -1,17 +1,16 @@
-import { getTwitterAttachment } from '../api/twitter.js'
+import { getTwitterAttachment, twitterAttachment } from '../api/twitter.js'
 import { extractMedia } from '../media.js'
 import { findAvailableVideo } from '../media-probe.js'
 import { createMediaArticle, createPostResults, createVideoResult, mediaTitle } from '../results.js'
 
 export async function resolveTwitter(url: URL, signal?: AbortSignal, expiresAt?: number) {
-  const attachment = url.pathname.match(/\/(\d+)\/video\/(\d+)\/?$/)
+  const attachment = twitterAttachment(url)
   if (!attachment) {
     const { info } = await extractMedia('twitter', url, signal)
     return createPostResults('twitter', info, url, { signal, expiresAt })
   }
 
-  const [, id, slot] = attachment
-  const media = await getTwitterAttachment(id, slot, signal)
+  const media = await getTwitterAttachment(attachment, signal)
   const video = media && await findAvailableVideo(media.candidates, media.thumbnail, signal)
   if (!media || !video) {
     return [createMediaArticle('The requested video is unavailable.', url.href)]
