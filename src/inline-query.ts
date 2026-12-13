@@ -1,3 +1,4 @@
+import type TelegramBot from 'node-telegram-bot-api'
 import type { AnswerInlineQueryParams } from 'node-telegram-bot-api'
 import { createGameAnswer } from './handlers/doom.js'
 import { resolveInstagram } from './handlers/instagram.js'
@@ -8,6 +9,7 @@ import { NoVideoError } from './media.js'
 import { logFailure } from './failures.js'
 import { createMediaArticle } from './results.js'
 import { parseSource, type Source } from './urls.js'
+import { createQueryScheduler } from './query-scheduler.js'
 import { normalizeInlineQuery } from './utils.js'
 
 export type InlineAnswer = {
@@ -22,7 +24,7 @@ const sources = {
   tiktok: resolveTikTok,
 }
 
-export function linkAnswer(source: Source, reason = 'Cannot load this post. Open the original.'): InlineAnswer {
+function linkAnswer(source: Source, reason = 'Cannot load this post. Open the original.'): InlineAnswer {
   return {
     results: [createMediaArticle(reason, source.url.href)],
     options: { cache_time: 0 },
@@ -53,4 +55,19 @@ export function createInlineResolver(gameUrl?: string) {
       return linkAnswer(source)
     }
   }
+}
+
+export function createInlineHandler(bot: Pick<TelegramBot, 'answerInlineQuery'>, gameUrl?: string) {
+  const resolve = createInlineResolver(gameUrl)
+  return createQueryScheduler({
+    resolve,
+    onTimeout(query) {
+      const source = parseSource(query)
+      if (source) return linkAnswer(source, 'Loading timed out. Open the original.')
+      if (query === '/doom') return createGameAnswer(gameUrl)
+    },
+    async answer(id, value) {
+      if (value) await bot.answerInlineQuery(id, value.results, value.options)
+    },
+  })
 }
