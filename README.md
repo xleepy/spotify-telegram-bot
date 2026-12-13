@@ -1,17 +1,52 @@
-### Spotify telegram bot
-Simple spotify telegram bot which is deployed with heroku
-Usage:
-- type in telegram @xleepy_bot `spotify share url`
+# Spotify Telegram bot
 
-### Instagram
+Enter `@xleepy_bot` followed by one public URL in a Telegram chat. The bot
+looks up the post and offers inline results. When a supported post is
+unavailable it offers a link back to the original with caching disabled.
 
-Public Instagram videos use anonymous browser impersonation. The handler does not
-load login cookies or yt-dlp configuration files. Instagram can still restrict
-anonymous requests. Images and carousels are not supported.
+| Source | Inline result |
+| --- | --- |
+| Spotify | Track, album or playlist card. Playlists try oEmbed first and can fall back to the Web API. |
+| X / Twitter | A choice of available videos in post order. A URL ending in `/video/N` requests that attachment only. |
+| Instagram | Reels, available videos from a carousel, or a verified display JPEG for an image post when supplied by the extractor. |
+| TikTok | A direct video from TikWM or yt-dlp. Photo galleries keep the post link. |
 
-`npm install` installs an official standalone yt-dlp build with `curl-cffi`.
+## Loading media
 
-### Zero Signal easter egg
+The bot requests the beginning of each candidate MP4 and its JPEG cover
+from known media hosts. It skips inaccessible files and videos with a
+known size above 20 MiB. A successful check from the bot host cannot
+guarantee delivery from Telegram's network.
+
+The bot waits 500 ms after the last edit. Identical pending loads share
+one job, and the last subscriber leaving cancels it. Up to two jobs run
+at once. Each job has eight seconds including queue time after the
+initial delay. Each post can return up to 50 results.
+
+Public Instagram posts use anonymous Chrome impersonation over IPv4.
+The extractor ignores login cookies and local yt-dlp configuration.
+Instagram may still restrict access. `npm install` installs the
+standalone yt-dlp build with `curl-cffi`.
+
+## Verification
+
+Run the following commands after installing dependencies. Use Node.js 22
+or newer for the timer tests. The tests import the compiled bot modules.
+
+```sh
+npm run build
+npm test
+```
+
+The default tests use local fixtures. To exercise public examples with
+the installed yt-dlp and real provider requests, set the Spotify
+`CLIENT_ID` and `CLIENT_SECRET` environment variables or provide a local
+`.env` and run `npm run test:live`. The live suite uses a local receiver
+for inline answers. It does not need `API_TOKEN`, start polling, or send
+messages. Availability, rate limits and regional restrictions can change
+the results. The output shows each result type without signed media URLs.
+
+## Zero Signal easter egg
 
 Type `@xleepy_bot /doom` in a chat and tap **Play Zero Signal** to open the
 single-level first-person game. Use WASD to move, the mouse or arrow keys to
