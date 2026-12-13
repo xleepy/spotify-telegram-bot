@@ -9,6 +9,8 @@
     "start": "node dist/index.js",
     "pretest": "tsc",
     "test": "node --test --test-concurrency=1 test/*.test.js",
+    "pretest:live": "tsc",
+    "test:live": "node --test --test-concurrency=1 scripts/check-sources.js",
     "build": "tsc && npm run build:game",
     "build:game": "tsc -p game/tsconfig.json && node scripts/copy-game-assets.js"
   },

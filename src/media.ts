@@ -62,9 +62,13 @@ export async function extractMedia(platform: MediaPlatform, url: URL, signal?: A
     timeout: 15_000,
     signal,
   }).catch((error: unknown) => {
-    if (error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' &&
-      /No video could be found|There is no video in this post/.test(error.stderr)) {
-      throw new NoVideoError()
+    if (error instanceof Error && 'stderr' in error && typeof error.stderr === 'string') {
+      if (/HTTP Error 429\b/.test(error.stderr)) {
+        throw Object.assign(new Error('Extractor rate limit'), { status: 429 })
+      }
+      if (/No video could be found|There is no video in this post/.test(error.stderr)) {
+        throw new NoVideoError()
+      }
     }
     throw error
   })
