@@ -68,7 +68,7 @@ export async function createMediaResult(
     return createVideoResult({ title, url: postUrl, username, video, thumbnail })
   }
 
-  const article = createMediaArticle(title, postUrl, username)
+  const article = createMediaArticle(title, url.href, username)
   if (platform === 'tiktok') {
     article.description = info.uploader || info.channel || defaultTitle.tiktok
     if (thumbnail && !candidates.length) article.thumbnail_url = thumbnail

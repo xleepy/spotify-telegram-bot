@@ -3,7 +3,7 @@ import { logFailure } from '../failures.js'
 import { extractMedia } from '../media.js'
 import { findAvailableVideo } from '../media-probe.js'
 import { createMediaArticle, createMediaResult, createVideoResult, mediaTitle } from '../results.js'
-import { extractUsernameFromUrl, pickUsername } from '../utils.js'
+import { extractUsernameFromUrl } from '../utils.js'
 
 export async function resolveTikTok(url: URL, signal?: AbortSignal) {
   if (url.pathname.includes('/photo/')) {
@@ -16,7 +16,7 @@ export async function resolveTikTok(url: URL, signal?: AbortSignal) {
   })
   if (post) {
     const title = mediaTitle(post.title, post.gallery ? 'TikTok photos' : 'TikTok Video')
-    const username = extractUsernameFromUrl(url.href) ?? pickUsername(post.author)
+    const username = extractUsernameFromUrl(url.href) ?? post.author
     if (post.gallery) return createMediaArticle(title, url.href, username)
 
     const { thumbnail, candidates } = post

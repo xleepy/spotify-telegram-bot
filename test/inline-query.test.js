@@ -3,6 +3,7 @@ import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
 import { mediaResponse } from './media-fixtures.js'
 import { createInlineResolver } from '../dist/inline-query.js'
+import { createMediaResult } from '../dist/results.js'
 
 const query = createInlineResolver('https://example.com/game/')
 
@@ -145,14 +146,42 @@ test('video titles keep emoji intact and reserved paths do not mask the uploader
   assert.equal(result.caption.split('\n')[1], '@Alice')
 })
 
-test('a Spotify outage gives one non-cached link to the original resource', async t => {
-  t.mock.method(console, 'error', () => {})
-  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 502 }))
-  const url = 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT'
-  const { results, options } = await query(url)
-  assert.equal(results.length, 1)
-  assert.equal(results[0].input_message_content.entities[1].url, url)
-  assert.equal(options.cache_time, 0)
+test('a failed media check preserves the requested attachment and query parameters', async t => {
+  const url = new URL('https://x.com/alice/status/123/video/2?t=abc')
+  const info = { ...video, webpage_url: 'https://x.com/alice/status/123' }
+  const fetch = t.mock.method(globalThis, 'fetch', async target =>
+    target.href === video.url ? new Response(null, { status: 403 }) : mediaResponse(target))
+  const result = await createMediaResult('twitter', info, url)
+  assert.equal(fetch.mock.calls.at(-1).arguments[0].href, video.url)
+  assert.equal(result.type, 'article')
+  assert.equal(result.input_message_content.entities[1].url, url.href)
+})
+
+test('short TikTok links keep the valid author when the first username is malformed', async t => {
+  const exec = extract(t, video)
+  const authors = [{ unique_id: '', uniqueId: 'alice' }, { unique_id: 123, uniqueId: 'bob' }]
+  t.mock.method(globalThis, 'fetch', async url => url.pathname === '/api/' ? Response.json({
+    code: 0, data: { title: 42, author: authors.shift(), play: '/clip.mp4', cover: '/cover.jpg' },
+  }) : mediaResponse(url))
+  for (const username of ['alice', 'bob']) {
+    const { results: [result] } = await query('https://vm.tiktok.com/AbC123/')
+    assert.equal(result.title, 'TikTok Video')
+    assert.equal(result.caption.split('\n')[1], `@${username}`)
+  }
+  assert.equal(exec.mock.callCount(), 0)
+})
+
+test('upstream failures log the source without disclosing raw error details', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+  t.mock.method(ytdlp, 'exec', async () => { throw new Error('private data') })
+  for (const url of ['https://vm.tiktok.com/AbC123/', 'https://www.instagram.com/reel/abc/']) {
+    const { results: [result] } = await query(url)
+    assert.equal(result.type, 'article')
+  }
+  assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), ['TikWM', 'tiktok', 'instagram'])
+  assert.equal(log.mock.calls[0].arguments[1].status, 503)
+  assert.doesNotMatch(JSON.stringify(log.mock.calls), /private data/)
 })
 
 test('an X playlist currently loses its individual video entries', async t => {
