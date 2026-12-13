@@ -1,132 +1,93 @@
 # AGENTS.md
 
-## Project Overview
+These instructions apply throughout `spotify-telegram-bot`. The bot answers
+Telegram inline queries for public links. The optional `/doom` query offers
+a button to launch the browser game in `game/`. See [README.md](README.md)
+for user-visible behavior.
 
-**spotify-telegram-bot** is a Telegram inline bot that resolves social media links into inline results. Originally built for Spotify, it now supports TikTok, Twitter/X, and Instagram as well.
+## Before changing code
 
-- **User:** `@xleepy_bot` (invoke via inline query in any Telegram chat)
-- **Runtime:** Node.js, TypeScript compiled to CommonJS (ES2024 target)
+1. Trace the affected input from its entry point to the result. Read the
+   function that owns the rule, its callers, nearby implementations and tests.
+   For a reported bug, start with the exact input, including any URL escapes.
+2. Search for the same operation under other names. Reuse an existing function
+   when its contract fits. Consider simplifying or adapting it before adding
+   another helper. If the rule changes for all callers, rewrite it in one
+   place and migrate the callers together.
+3. When callers need different policies, keep the decision with each caller
+   and share only the common operation. For example, Instagram can allow
+   silent video while `getVideoCandidates` owns format selection. Avoid
+   copying the selector or adding unrelated platform branches to it.
 
+## Keep one level of abstraction per function
 
----
+- Make the main path read as a sequence of domain actions. In
+  `src/handlers/twitter.ts`, the `/video/N` path gets the requested
+  attachment, finds an available video and builds the result. Keep X response
+  fields and attachment numbering in `src/api/twitter.ts`, file checks in
+  `src/media-probe.ts` and shared Telegram result construction in `src/results.ts`.
+- Extract a helper when it names a meaningful operation, hides a rule or
+  isolates a library. Inline a pass-through that adds no meaning or contract.
+  Put new logic beside the rule it changes before considering `src/utils.ts`.
+- For a new platform, extend `parseSource` (`src/urls.ts`) and register the
+  resolver in `sources` (`src/inline-query.ts`). Let handlers return results,
+  `src/query-scheduler.ts` manage shared work and deadlines, and
+  `createInlineHandler` deliver answers via `answerInlineQuery`.
+- In `game/`, keep mission rules in `level.ts`, input in `controls.ts` and
+  rendering in `display.ts`. Coordinate them in `game.ts`.
 
-## Architecture
+## Name values for their role
 
-### Pattern
+- Use the vocabulary of the current function. A handler can distinguish
+  `postUrl`, `videoCandidates`, `videoUrl` and `thumbnailUrl`. Inside a file
+  probe, `headers` and `prefix` are precise. Avoid `data`, `item` or `url2`
+  when the reader must inspect the assignment to understand the role.
+- Preserve distinctions that affect behavior. A `candidate` becomes an
+  `availableVideo` only after `findAvailableVideo` succeeds. Distinguish
+  `userId` from `queryId` and a duration (`timeoutMs`) from a deadline
+  (`expiresAt`). Name predicates after the decision, e.g. `isTikTokGallery`.
+- Translate provider field names at the boundary. For example,
+  `getTikwmPost` turns `hdplay`, `play` and `wmplay` into `candidates`.
+  Keep wire names such as `video_url` in the Telegram payload.
 
-The bot follows a **handler/plugin pattern** — each supported platform has its own handler module implementing a simple interface:
+## Runtime and libraries
 
-```ts
-interface Handler {
-  matches: (query: string) => boolean;
-  handle: (query: string, id: string, bot: TelegramBot) => Promise<void>;
-}
-```
+- Use npm, Node.js >=18 and strict TypeScript with NodeNext ES modules.
+  Write relative imports with `.js`. Keep `scripts/` and `test/` in JavaScript
+  ESM. Use single quotes and omit semicolons in new code. Avoid unrelated
+  formatting changes. Reserve comments for non-obvious constraints.
+- Check `package.json`, `package-lock.json` and the installed types before
+  using a library API. Prefer existing Node.js built-ins and library features
+  compatible with the supported Node versions. Reuse `node-telegram-bot-api`
+  types for results and options. Validate external data where it enters.
+- Keep bot startup (`dotenv/config` and polling) in `src/index.ts`, provider
+  API requests in `src/api/` and `yt-dlp-exec` arguments and type workarounds
+  in `src/media.ts`. The npm `postinstall` script downloads and verifies
+  the standalone yt-dlp binary.
+- Pass the job's `AbortSignal` to cancellable work. Preserve the original
+  `expiresAt` across stages. Use `withTimeout` for shorter limits and check
+  cancellation before starting a fallback.
+- Never edit or expose `.env`. Use `logFailure` for external errors. Keep
+  tokens, signed URLs and raw responses out of logs and test output.
 
-### Data Flow
+## Verification
 
-1. User types `@xleepy_bot <url>` in a Telegram chat (inline query)
-2. `src/index.ts` receives the inline query, **debounced at 500ms**
-3. Iterates through all registered handlers until `matches()` returns `true`
-4. The matched handler fetches data from external APIs and sends back an inline result (video or article)
+- For bot changes, run `npm test`. It compiles the bot and runs local
+  `node:test` tests serially. Exercise the real resolver with fixtures at
+  the `fetch` and `ytdlp.exec` boundaries. Cover the affected success and
+  failure paths, including fallback URLs and cache options when relevant.
+- Run `npm run build` for the bot and game together, or `npm run build:game`
+  for game-only changes. Treat `dist/` as generated output.
+- `npm run test:live` contacts real providers and captures answers locally.
+  `npm start` starts Telegram polling. Keep both out of routine local tests.
 
-### Directory Structure
+## Code Review Rules
 
-```
-src/
-├── index.ts              # Entry point: env loading, bot init, handler registration
-├── utils.ts              # Shared utilities: debounce, fetch wrapper, video URL picker
-├── api/
-│   └── spotify.ts        # Spotify OAuth (Client Credentials) & API client
-└── handlers/
-    ├── spotify.ts        # open.spotify.com → track/album/playlist metadata
-    ├── tiktok.ts         # tiktok.com → video (tikwm.com API + yt-dlp fallback)
-    ├── twitter.ts        # twitter.com / x.com → video (yt-dlp)
-    └── instagram.ts      # instagram.com → video (yt-dlp, single-video only)
-scripts/
-└── update-ytdlp.js       # Postinstall: updates yt-dlp binary
-```
-
-### Key Design Decisions
-
-- **Inline mode only** — no commands, keyboards, or message handlers
-- **Stateless & in-memory** — no database or file persistence
-- **Spotify Client Credentials OAuth** — server-to-server, token cached in memory, auto-refreshes on 401
-- **No user authentication** — the bot serves anonymous inline queries to anyone
-
----
-
-## Dependencies & Documentation
-
-| Package | Docs |
-|---|---|
-| [node-telegram-bot-api](https://github.com/yagop/node-telegram-bot-api) | Telegram Bot API client (polling mode) |
-| [yt-dlp-exec](https://github.com/Richienb/yt-dlp-exec) | Node wrapper for yt-dlp (video extraction) |
-| [dotenv](https://github.com/motdotla/dotenv) | Loads `.env` into `process.env` |
-| [TypeScript](https://www.typescriptlang.org/docs/) | Type checking & compilation |
-| [ESLint](https://eslint.org/docs/latest/) (airbnb-base) | Linting |
-| [Prettier](https://prettier.io/docs/en/) | Code formatting |
-
-**External APIs / Services:**
-
-| Service | Docs |
-|---|---|
-| [Telegram Bot API](https://core.telegram.org/bots/api) | Bot platform (inline mode) |
-| [Spotify Web API](https://developer.spotify.com/documentation/web-api) | Track/album/playlist metadata |
-| [tikwm.com](https://tikwm.com/) | Unofficial TikTok video downloader (no docs) |
-| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Video extraction for Twitter, Instagram, TikTok |
-
----
-
-## Scripts
-
-| Command | What it does |
-|---|---|
-| `npm run build` | Runs `tsc` — compiles `src/` → `dist/` |
-| `npm start` | Runs `node dist/index.js` — starts the bot |
-| `npm install` (postinstall) | Runs `scripts/update-ytdlp.js` — auto-updates yt-dlp binary |
-
----
-
-## Configuration
-
-| File | Purpose |
-|---|---|
-| `.env` | `API_TOKEN`, `CLIENT_ID`, `CLIENT_SECRET` (Telegram + Spotify credentials) |
-| `tsconfig.json` | TypeScript compiler options |
-| `.eslintrc.js` | ESLint config (airbnb-base + custom overrides) |
-| `.prettierrc` | Prettier config (`singleQuote: true`) |
-
----
-
-## Guidelines for AI Agents
-
-### When in doubt, ask the user
-
-If any instruction is ambiguous, unclear, or conflicts with existing patterns in the codebase, **ask the user for clarification before proceeding**. Do not make assumptions.
-
-### Code conventions
-
-- **Single quotes** (`prettier` + `.prettierrc`)
-- **No semicolons** (follow existing style — none of the source files use them)
-- **CommonJS modules** (`require` / `module.exports` in compiled output, but source uses ES imports since `esModuleInterop` is enabled)
-- **`console.error` only** — no logging framework is used; only log errors
-- **No comments** in source unless absolutely necessary
-- **Follow existing handler pattern** when adding new platforms
-
-### Before making changes
-
-1. Read the relevant source files to understand the existing patterns
-2. Check whether the change affects the handler registration in `src/index.ts`
-3. Run `npm run build` to ensure TypeScript compiles without errors
-4. If editing a handler, verify the `matches()` regex and `handle()` logic against known URL formats
-
-### Project Reflection
-
-- **No tests exist** — there is no testing framework, no test files, and no test scripts
-- **No graceful shutdown** — no SIGTERM/SIGINT handlers
-- **Stale compiled file** — `dist/spotify.js` is a leftover from an older build and should be removed
-- **Secrets in `.env`** — the `.env` file contains real credentials; do not modify or expose them
-- **No CI/CD** — no GitHub Actions, Docker, or automated deployment configured
-- **Outdated README** — only mentions Spotify, but the bot supports 4 platforms
-- **No version pinning for yt-dlp** — the binary auto-updates on every `npm install`, which could introduce breaking changes
+- Before finishing, read the changed path from the caller's perspective.
+  Check for mixed levels of detail, names that hide a value's role and
+  new copies of existing rules.
+- After replacing code, search for the old names and indirect uses in
+  resolver maps, event listeners, npm scripts, HTML and tests importing
+  compiled modules. Remove superseded branches, helpers, exports, imports
+  and fixtures made unused by the change. Preserve regression coverage.
+  Leave unrelated cleanup out of the diff.
