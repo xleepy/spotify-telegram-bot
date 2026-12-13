@@ -3,6 +3,7 @@ import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
 import { mediaResponse } from './media-fixtures.js'
 import { createInlineResolver } from '../dist/inline-query.js'
+import { createMediaResult } from '../dist/results.js'
 
 const query = createInlineResolver('https://example.com/game/')
 
@@ -145,14 +146,42 @@ test('video titles keep emoji intact and reserved paths do not mask the uploader
   assert.equal(result.caption.split('\n')[1], '@Alice')
 })
 
-test('a Spotify outage gives one non-cached link to the original resource', async t => {
-  t.mock.method(console, 'error', () => {})
-  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 502 }))
-  const url = 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT'
-  const { results, options } = await query(url)
-  assert.equal(results.length, 1)
-  assert.equal(results[0].input_message_content.entities[1].url, url)
-  assert.equal(options.cache_time, 0)
+test('a failed media check preserves the requested attachment and query parameters', async t => {
+  const url = new URL('https://x.com/alice/status/123/video/2?t=abc')
+  const info = { ...video, webpage_url: 'https://x.com/alice/status/123' }
+  const fetch = t.mock.method(globalThis, 'fetch', async target =>
+    target.href === video.url ? new Response(null, { status: 403 }) : mediaResponse(target))
+  const result = await createMediaResult('twitter', info, url)
+  assert.equal(fetch.mock.calls.at(-1).arguments[0].href, video.url)
+  assert.equal(result.type, 'article')
+  assert.equal(result.input_message_content.entities[1].url, url.href)
+})
+
+test('short TikTok links keep the valid author when the first username is malformed', async t => {
+  const exec = extract(t, video)
+  const authors = [{ unique_id: '', uniqueId: 'alice' }, { unique_id: 123, uniqueId: 'bob' }]
+  t.mock.method(globalThis, 'fetch', async url => url.pathname === '/api/' ? Response.json({
+    code: 0, data: { title: 42, author: authors.shift(), play: '/clip.mp4', cover: '/cover.jpg' },
+  }) : mediaResponse(url))
+  for (const username of ['alice', 'bob']) {
+    const { results: [result] } = await query('https://vm.tiktok.com/AbC123/')
+    assert.equal(result.title, 'TikTok Video')
+    assert.equal(result.caption.split('\n')[1], `@${username}`)
+  }
+  assert.equal(exec.mock.callCount(), 0)
+})
+
+test('upstream failures log the source without disclosing raw error details', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+  t.mock.method(ytdlp, 'exec', async () => { throw new Error('private data') })
+  for (const url of ['https://vm.tiktok.com/AbC123/', 'https://www.instagram.com/reel/abc/']) {
+    const { results: [result] } = await query(url)
+    assert.equal(result.type, 'article')
+  }
+  assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), ['TikWM', 'tiktok', 'instagram'])
+  assert.equal(log.mock.calls[0].arguments[1].status, 503)
+  assert.doesNotMatch(JSON.stringify(log.mock.calls), /private data/)
 })
 
 for (const url of ['https://x.com/alice/status/123', 'https://www.instagram.com/p/ABC/']) {
@@ -167,26 +196,64 @@ for (const url of ['https://x.com/alice/status/123', 'https://www.instagram.com/
     const { results } = await query(url)
     assert.deepEqual(results.map(result => result.video_url), [video.url, second.url])
     assert.notEqual(results[0].id, results[1].id)
-    assert.equal(exec.mock.calls[0].arguments[0].includes('--no-playlist'), false)
+    const args = exec.mock.calls[0].arguments[0]
+    assert.equal(args.includes('--no-playlist'), false)
+    assert.ok(args.includes('--ignore-no-formats-error'))
   })
 }
 
-test('X requests the exact attachment number and never substitutes another video', async t => {
-  const url = 'https://x.com/alice/status/123/video/2?s=20'
-  t.mock.method(globalThis, 'fetch', mediaResponse)
-  const exec = extract(t, video)
-  const { results: [result] } = await query(url)
-  const args = exec.mock.calls[0].arguments[0]
-  assert.equal(args.includes('--no-playlist'), true)
-  assert.equal(args.at(-1), url)
-  assert.equal(result.video_url, video.url)
-
-  exec.mock.mockImplementation(async () => ({
-    stdout: JSON.stringify({ _type: 'playlist', entries: [video] }),
+test('a slow last attachment cannot discard the verified videos from earlier batches', async t => {
+  const entries = [1, 2, 3, 4, 5, 6, 7].map(n => ({
+    ...video, url: `https://video.twimg.com/${n}.mp4`,
   }))
-  const fallback = await query(url)
-  assert.equal(fallback.results[0].type, 'article')
-  assert.equal(fallback.options.cache_time, 0)
+  extract(t, { _type: 'playlist', entries })
+  const budget = new AbortController()
+  t.mock.method(AbortSignal, 'timeout', () => budget.signal, { times: 1 })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async target => {
+    requests.push(target.pathname)
+    if (target.pathname === '/4.mp4') budget.abort(new DOMException('Expired', 'TimeoutError'))
+    return mediaResponse(target)
+  })
+  const { results } = await query('https://x.com/alice/status/123')
+  assert.ok(requests.includes('/4.mp4'))
+  assert.ok(!requests.includes('/7.mp4'))
+  assert.deepEqual(results.map(item => item.video_url), entries.slice(0, 3).map(item => item.url))
+})
+
+test('X counts photos when selecting a video and never substitutes media from a quoted post', async t => {
+  const url = 'https://x.com/alice/status/123/video/2?s=20'
+  const exec = extract(t, video)
+  const second = {
+    type: 'video',
+    media_url_https: video.thumbnail,
+    expanded_url: url,
+    video_info: { variants: [
+      { content_type: 'video/mp4', bitrate: 300, url: 'https://video.twimg.com/low.mp4' },
+      { content_type: 'video/mp4', bitrate: 900, url: video.url },
+    ] },
+  }
+  const post = { id_str: '123', mediaDetails: [{ type: 'photo' }, second] }
+  const fetch = t.mock.method(globalThis, 'fetch', async target =>
+    target.hostname === 'cdn.syndication.twimg.com' ? Response.json(post) : mediaResponse(target))
+  const { results: [result] } = await query(url)
+  assert.equal(fetch.mock.calls[0].arguments[0].searchParams.get('id'), '123')
+  assert.equal(result.video_url, video.url)
+  assert.equal(result.caption_entities[1].url, url)
+
+  for (const other of [
+    { ...post, id_str: '999' },
+    { ...post, mediaDetails: [second, { type: 'photo' }] },
+    { ...post, mediaDetails: [second, { ...second, expanded_url: url.replace('/123/', '/999/') }] },
+    { ...post, mediaDetails: [second], quoted_tweet: post },
+  ]) {
+    fetch.mock.mockImplementation(async () => Response.json(other))
+    const fallback = await query(url)
+    assert.equal(fallback.results[0].type, 'article')
+    assert.equal(fallback.results[0].input_message_content.entities[1].url, url)
+    assert.equal(fallback.options.cache_time, 0)
+  }
+  assert.equal(exec.mock.callCount(), 0)
 })
 
 test('a playlist with no usable videos returns one link', async t => {
@@ -207,6 +274,19 @@ test('a single Instagram image post can use its verified display JPEG', async t 
   assert.ok(exec.mock.calls[0].arguments[0].includes('--ignore-no-formats-error'))
   const reel = await query('https://www.instagram.com/reel/ABC/')
   assert.equal(reel.results[0].type, 'article')
+})
+
+test('a shared Instagram photo uses the verified redirect to identify the post', async t => {
+  const share = 'https://www.instagram.com/share/abc/'
+  const image = 'https://scontent.cdninstagram.com/photo.jpg'
+  const exec = extract(t, { formats: [], thumbnail: image })
+  t.mock.method(globalThis, 'fetch', async target => target.href === share
+    ? new Response(null, { status: 302, headers: { location: '/p/ABC/' } })
+    : mediaResponse(target))
+  const { results: [result] } = await query(share)
+  assert.equal(exec.mock.calls[0].arguments[0].at(-1), 'https://www.instagram.com/p/ABC/')
+  assert.equal(result.photo_url, image)
+  assert.equal(result.caption_entities[1].url, share)
 })
 
 test('Instagram photos are distinguished from temporary extraction failures', async t => {
@@ -262,6 +342,27 @@ test('refreshes a truncated TikWM video once within the same source job', async 
   const { results: [result] } = await query('https://www.tiktok.com/embed/v2/123')
   assert.equal(result.video_url, 'https://www.tikwm.com/complete')
   assert.equal(lookups, 2)
+  assert.equal(exec.mock.callCount(), 0)
+})
+
+test('a refreshed TikWM cover can recover a video that was never probed', async t => {
+  const exec = extract(t, video)
+  const requests = []
+  let cover = '/expired.jpg'
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url.pathname)
+    if (url.pathname === '/api/') {
+      return Response.json({ code: 0, data: { size: 2000, play: '/movie.mp4', cover } })
+    }
+    if (url.pathname === '/expired.jpg') {
+      cover = '/valid.jpg'
+      return new Response(null, { status: 403 })
+    }
+    return mediaResponse(url)
+  })
+  const { results: [result] } = await query('https://www.tiktok.com/@alice/video/123')
+  assert.equal(result.video_url, 'https://www.tikwm.com/movie.mp4')
+  assert.deepEqual(requests, ['/api/', '/expired.jpg', '/api/', '/valid.jpg', '/movie.mp4'])
   assert.equal(exec.mock.callCount(), 0)
 })
 

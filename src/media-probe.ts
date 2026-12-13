@@ -99,6 +99,7 @@ export async function findAvailableVideo(
   candidates: readonly string[],
   thumbnail: string,
   signal?: AbortSignal,
+  onAttempt?: (url: string) => void,
 ): Promise<string | undefined> {
   signal?.throwIfAborted()
   if (!thumbnail || !candidates.length) return undefined
@@ -110,6 +111,7 @@ export async function findAvailableVideo(
 
   for (const candidate of new Set(candidates)) {
     if (budget.aborted) break
+    onAttempt?.(candidate)
     const available = await probe(candidate, 'video/mp4', budget)
     signal?.throwIfAborted()
     if (available) return candidate

@@ -2,7 +2,8 @@ import { logFailure } from './failures.js'
 import { normalizeInlineQuery } from './utils.js'
 
 interface SchedulerOptions<T> {
-  resolve: (query: string, signal: AbortSignal) => Promise<T>
+  resolve: (query: string, signal: AbortSignal, expiresAt: number) => Promise<T>
+  requiresLoad?: (query: string) => boolean
   answer: (id: string, value: T) => Promise<void>
   onTimeout: (query: string) => T
   debounceMs?: number
@@ -14,12 +15,14 @@ interface Job {
   query: string
   subscribers: Map<number, string>
   controller: AbortController
-  deadline: ReturnType<typeof setTimeout>
+  expiresAt: number
+  timer?: ReturnType<typeof setTimeout>
   started: boolean
 }
 
 export function createQueryScheduler<T>({
   resolve,
+  requiresLoad = () => true,
   answer,
   onTimeout,
   debounceMs = 500,
@@ -32,7 +35,7 @@ export function createQueryScheduler<T>({
   let running = 0
 
   function remove(job: Job) {
-    clearTimeout(job.deadline)
+    if (job.timer !== undefined) clearTimeout(job.timer)
     jobs.delete(job.query)
     for (const userId of job.subscribers.keys()) subscriptions.delete(userId)
   }
@@ -51,19 +54,22 @@ export function createQueryScheduler<T>({
     job.subscribers.clear()
   }
 
+  function expire(job: Job) {
+    job.controller.abort(new DOMException('Query timed out', 'TimeoutError'))
+    publish(job, onTimeout(job.query))
+  }
+
   async function run(job: Job) {
+    job.started = true
     const { signal } = job.controller
     try {
-      const value = await resolve(job.query, signal)
+      const value = await resolve(job.query, signal, job.expiresAt)
       if (!signal.aborted) publish(job, value)
     } catch (error) {
       if (!signal.aborted) {
         remove(job)
         logFailure('Inline query resolution', error)
       }
-    } finally {
-      running--
-      startNext()
     }
   }
 
@@ -71,9 +77,15 @@ export function createQueryScheduler<T>({
     if (running >= concurrency) return
     for (const job of jobs.values()) {
       if (job.started) continue
-      job.started = true
+      if (performance.now() >= job.expiresAt) {
+        expire(job)
+        continue
+      }
       running++
-      void run(job)
+      void run(job).finally(() => {
+        running--
+        startNext()
+      })
       return
     }
   }
@@ -84,11 +96,12 @@ export function createQueryScheduler<T>({
       subscribers: new Map(),
       controller: new AbortController(),
       started: false,
-      deadline: setTimeout(() => {
-        job.controller.abort(new DOMException('Query timed out', 'TimeoutError'))
-        publish(job, onTimeout(query))
-      }, timeoutMs),
+      expiresAt: performance.now() + timeoutMs,
     }
+    job.timer = setTimeout(() => {
+      job.timer = undefined
+      expire(job)
+    }, timeoutMs)
     jobs.set(query, job)
     return job
   }
@@ -98,6 +111,11 @@ export function createQueryScheduler<T>({
     const job = jobs.get(query) ?? createJob(query)
     subscriptions.set(userId, job)
     job.subscribers.set(userId, id)
+    if (job.started) return
+    if (!requiresLoad(query)) {
+      void run(job)
+      return
+    }
     startNext()
   }
 
@@ -118,7 +136,8 @@ export function createQueryScheduler<T>({
       }
     }
 
-    clearTimeout(timers.get(userId))
+    const timer = timers.get(userId)
+    if (timer !== undefined) clearTimeout(timer)
     if (!query) {
       timers.delete(userId)
       return
