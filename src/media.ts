@@ -11,10 +11,6 @@ export type MediaInfo = Awaited<ReturnType<typeof ytdlp>> & {
 
 export const MAX_RESULTS = 50
 
-export function selectsVideo(url: URL) {
-  return /\/video\/\d+\/?$/.test(url.pathname)
-}
-
 // The wrapper accepts an argv array at runtime, but its declaration only accepts a URL string.
 const runYtDlp = ytdlp as (
   args: string | string[],
@@ -40,7 +36,7 @@ async function resolveInstagramShare(url: URL, signal?: AbortSignal): Promise<UR
   return target
 }
 
-export async function extractMedia(platform: MediaPlatform, url: URL, signal?: AbortSignal): Promise<MediaInfo> {
+export async function extractMedia(platform: MediaPlatform, url: URL, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const validatedUrl = parseMediaUrl(platform, url.href)
   if (!validatedUrl) throw new Error('Unsupported media URL')
@@ -52,17 +48,13 @@ export async function extractMedia(platform: MediaPlatform, url: URL, signal?: A
     '--ignore-config', '--no-cookies', '--no-cookies-from-browser', '--no-plugin-dirs',
     '--no-update', '--dump-single-json', '--no-warnings',
     '--use-extractors', platform === 'tiktok' ? 'tiktok,vm.tiktok' : platform,
+    '--playlist-end', String(MAX_RESULTS),
   ]
-  if (platform === 'twitter' && selectsVideo(sourceUrl)) {
-    args.push('--no-playlist')
-  } else {
-    args.push('--playlist-end', String(MAX_RESULTS))
-  }
   if (platform !== 'tiktok') {
-    args.push('--format', 'best[ext=mp4]/bestvideo[ext=mp4]+bestaudio/best')
+    args.push('--ignore-no-formats-error', '--format', 'best[ext=mp4]/bestvideo[ext=mp4]+bestaudio/best')
   }
   if (platform === 'instagram') {
-    args.push('--impersonate', 'chrome', '--force-ipv4', '--ignore-no-formats-error')
+    args.push('--impersonate', 'chrome', '--force-ipv4')
   }
 
   signal?.throwIfAborted()
@@ -77,5 +69,5 @@ export async function extractMedia(platform: MediaPlatform, url: URL, signal?: A
     throw error
   })
   if (!info || typeof info !== 'object') throw new Error('Invalid extractor response')
-  return info
+  return { info, sourceUrl }
 }

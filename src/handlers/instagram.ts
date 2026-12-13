@@ -5,8 +5,8 @@ import { createMediaArticle, createPostResults, mediaTitle } from '../results.js
 import { createPostCaption, pickUsername } from '../utils.js'
 
 export async function resolveInstagram(url: URL, signal?: AbortSignal) {
-  const info = await extractMedia('instagram', url, signal)
-  const isImagePost = info._type !== 'playlist' && /\/p\//.test(url.pathname) &&
+  const { info, sourceUrl } = await extractMedia('instagram', url, signal)
+  const isImagePost = info._type !== 'playlist' && /\/p\//.test(sourceUrl.pathname) &&
     Array.isArray(info.formats) && info.formats.length === 0 && !info.duration && !info.url
   if (!isImagePost) return createPostResults('instagram', info, url, signal)
 
