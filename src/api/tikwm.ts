@@ -24,7 +24,7 @@ export async function getTikwmPost(url: URL, signal?: AbortSignal) {
   const payload = await response.json()
   if (payload?.code !== 0 || !payload.data) return
 
-  const { play, wmplay, hdplay, cover, title, author, images, music } = payload.data
+  const { play, wmplay, hdplay, cover, title, author, images, music, size } = payload.data
   const gallery = Array.isArray(images) && images.length > 0
   const candidates = [hdplay, play, wmplay]
     .filter(value => value !== music)
@@ -33,6 +33,7 @@ export async function getTikwmPost(url: URL, signal?: AbortSignal) {
   return {
     gallery,
     candidates,
+    size: typeof size === 'number' ? size : undefined,
     thumbnail: resolveTikwmUrl(cover),
     title: typeof title === 'string' && title.trim() ? title : author?.nickname,
     author: author?.unique_id ?? author?.uniqueId,
