@@ -39,9 +39,10 @@ export function createInlineResolver(gameUrl?: string) {
     const source = parseSource(text)
     if (!source) return
     try {
-      const result = await sources[source.platform](source.url, signal)
-      const linkOnly = result.type === 'article' && source.platform !== 'spotify'
-      return { results: [result], options: linkOnly ? { cache_time: 0 } : undefined }
+      const resolved = await sources[source.platform](source.url, signal)
+      const results = Array.isArray(resolved) ? resolved : [resolved]
+      const linkOnly = results[0]?.type === 'article' && source.platform !== 'spotify'
+      return { results, options: linkOnly ? { cache_time: 0 } : undefined }
     } catch (error) {
       signal?.throwIfAborted()
       if (error instanceof NoVideoError) return linkAnswer(source, 'This post has no video.')

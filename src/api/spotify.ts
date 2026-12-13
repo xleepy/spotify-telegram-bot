@@ -114,9 +114,41 @@ function readImage(value: unknown) {
   }
 }
 
+async function getPlaylistEmbed(url: URL, signal?: AbortSignal) {
+  const request = new URL('https://open.spotify.com/oembed')
+  request.searchParams.set('url', url.href)
+
+  try {
+    const data = await requestJson(request.href, { signal })
+    return {
+      name: nameOf(data.title),
+      artists: [],
+      image: readImage({
+        url: data.thumbnail_url,
+        width: data.thumbnail_width,
+        height: data.thumbnail_height,
+      }),
+    }
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (error instanceof DOMException && error.name === 'TimeoutError') return undefined
+    if (error instanceof SpotifyError && (
+      error.name === 'SpotifyNetworkError' || error.name === 'SpotifyDataError' ||
+      error.status === 404 || (error.status ?? 0) >= 500
+    )) return undefined
+    throw error
+  }
+}
+
 export async function getSpotifyMetadata(url: URL, signal?: AbortSignal) {
   const [, type, id] = url.pathname.split('/')
-  const item = await getWebApiItem(`/${type}s/${id}`, signal)
+  if (type === 'playlist') {
+    const embed = await getPlaylistEmbed(url, signal)
+    if (embed) return embed
+  }
+
+  const path = type === 'playlist' ? `/playlists/${id}?fields=name,images` : `/${type}s/${id}`
+  const item = await getWebApiItem(path, signal)
   const artists = type === 'playlist' ? [] : item.artists
   if (!Array.isArray(artists)) throw new SpotifyError('SpotifyDataError')
   const images = type === 'track' ? object(item.album).images : item.images

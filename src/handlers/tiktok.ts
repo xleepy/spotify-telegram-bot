@@ -26,6 +26,6 @@ export async function resolveTikTok(url: URL, signal?: AbortSignal) {
     }
   }
 
-  const info = await extractMedia('tiktok', url, signal)
+  const { info } = await extractMedia('tiktok', url, signal)
   return createMediaResult('tiktok', info, url, signal)
 }

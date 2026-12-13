@@ -1,7 +1,7 @@
 const platforms = {
   twitter: {
     hosts: /^(?:(?:www|m|mobile)\.)?(?:x|twitter)\.com$/,
-    path: /^\/(?:(?:i\/web|[\w]+)\/status|statuses)\/\d+(?:\/(?:video|photo)\/\d+)?\/?$/,
+    path: /^\/(?:(?:i\/web|[\w]+)\/status|statuses)\/\d+(?:\/(?:video|photo)\/[1-9]\d*)?\/?$/,
   },
   instagram: {
     hosts: /^(?:www\.)?instagram\.com$/,
