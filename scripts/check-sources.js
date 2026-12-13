@@ -1,13 +1,14 @@
 import 'dotenv/config'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createInlineHandler } from '../dist/inline-query.js'
+import { createInlineScheduler } from '../dist/inline-query.js'
+import { checkSourceAnswer } from './source-answer.js'
 
 const samples = [
   ['X text-only post', 'https://twitter.com/jack/status/20', 'link'],
   ['X post with two videos', 'https://twitter.com/primevideouk/status/1578401165338976258', 'video,video'],
   ['X unavailable attachment index', 'https://twitter.com/primevideouk/status/1578401165338976258/video/2', 'link'],
-  ['X explicit second video', 'https://twitter.com/CTVJLaidlaw/status/1600649710662213632/video/2', 'video'],
+  ['X explicit second video', 'https://twitter.com/CTVJLaidlaw/status/1600649710662213632/video/2', 'video', '1600649511827013632'],
   ['X unsupported attachment', 'https://twitter.com/MoniqueCamarra/status/1550101959377551360', 'link'],
   ['Instagram Reel', 'https://www.instagram.com/reel/Dgp_TugKW6e/', 'video'],
   ['Instagram carousel', 'https://www.instagram.com/p/BQ0eAlwhDrw/', 'video,video,video'],
@@ -22,7 +23,7 @@ const samples = [
   ['TikTok photo gallery', 'https://www.tiktok.com/@chillezy/photo/7240568259186019630', 'link'],
   ['TikTok embed path', 'https://www.tiktok.com/embed/v2/6718335390845095173', 'video'],
   ['TikTok mobile host', 'https://m.tiktok.com/@scout2015/video/6718335390845095173', 'video'],
-  ['TikTok large file', 'https://www.tiktok.com/@tatemcrae/video/7107337212743830830', 'link', 'video'],
+  ['TikTok large file', 'https://www.tiktok.com/@tatemcrae/video/7107337212743830830', ['link', 'video']],
   ['Spotify track', 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT', 'spotify'],
   ['Spotify international embed', 'https://open.spotify.com/intl-de/embed/track/4cOdK2wGLETKBW3PvgPWqT?si=example', 'spotify'],
   ['Spotify album', 'https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy', 'spotify'],
@@ -31,41 +32,19 @@ const samples = [
   ['Spotify missing track', 'https://open.spotify.com/track/0000000000000000000000', 'link'],
 ]
 
-function resultKind(result) {
-  if (result.type === 'video') {
-    assert.equal(result.mime_type, 'video/mp4')
-    assert.ok(result.video_url && result.thumbnail_url)
-    return 'video'
-  }
-  if (result.type === 'photo') {
-    assert.ok(result.photo_url && result.thumbnail_url)
-    return 'photo'
-  }
-
-  assert.equal(result.type, 'article')
-  const content = result.input_message_content
-  if (content.link_preview_options?.url) {
-    assert.ok(result.title && content.message_text.includes('Spotify'))
-    return 'spotify'
-  }
-  assert.ok(content.entities?.some(entity => entity.type === 'text_link' && entity.url))
-  return 'link'
-}
-
-for (const [label, url, ...expected] of samples) {
+for (const [label, url, expected, videoId] of samples) {
   test(label, { timeout: 12_000 }, async t => {
-    const { results, options } = await new Promise(resolve => {
-      const handle = createInlineHandler({
-        async answerInlineQuery(id, results, options) {
-          resolve({ results, options })
-        },
-      })
+    const answer = await new Promise(resolve => {
+      const handle = createInlineScheduler(async (id, value) => resolve(value))
       handle(1, 'sample', url)
     })
-    const actual = results.map(resultKind).join(',')
+    const actual = checkSourceAnswer(url, answer, videoId)
     t.diagnostic(actual)
-    assert.ok(expected.includes(actual), `Expected ${expected.join(' or ')}, received ${actual}`)
-    if (actual === 'link') assert.equal(options.cache_time, 0)
-    assert.equal(new Set(results.map(result => result.id)).size, results.length)
+    const allowed = [expected].flat()
+    if (actual === 'unverified' && allowed.includes('link')) {
+      t.skip('The fallback link is correct but the source failure did not confirm the expected condition')
+      return
+    }
+    assert.ok(allowed.includes(actual), `Expected ${allowed.join(' or ')}, received ${actual}`)
   })
 }

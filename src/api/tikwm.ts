@@ -1,4 +1,5 @@
 import { withTimeout } from '../timeout.js'
+import { pickUsername } from '../utils.js'
 
 const TIKWM_ORIGIN = 'https://www.tikwm.com'
 
@@ -36,6 +37,6 @@ export async function getTikwmPost(url: URL, signal?: AbortSignal) {
     size: typeof size === 'number' ? size : undefined,
     thumbnail: resolveTikwmUrl(cover),
     title: typeof title === 'string' && title.trim() ? title : author?.nickname,
-    author: author?.unique_id ?? author?.uniqueId,
+    author: pickUsername(author?.unique_id, author?.uniqueId),
   }
 }

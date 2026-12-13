@@ -21,7 +21,14 @@ guarantee delivery from Telegram's network.
 The bot waits 500 ms after the last edit. Identical pending loads share
 one job, and the last subscriber leaving cancels it. Up to two jobs run
 at once. Each job has eight seconds including queue time after the
-initial delay. Each post can return up to 50 results.
+initial delay. Local answers such as `/doom` and TikTok photo links skip
+the network queue. The bot returns up to 50 videos in post order and
+keeps verified videos when the time for checking the remaining files runs out.
+
+Explicit X video links use the public X embed endpoint. The bot checks
+the requested position against the original post's attachments, counting
+photos in the numbering. If the attachment cannot be verified, the bot
+offers the original link. Whole posts use yt-dlp.
 
 Public Instagram posts use anonymous Chrome impersonation over IPv4.
 The extractor ignores login cookies and local yt-dlp configuration.
@@ -30,11 +37,11 @@ standalone yt-dlp build with `curl-cffi`.
 
 ## Verification
 
-Run the following commands after installing dependencies. Use Node.js 22
-or newer for the timer tests. The tests import the compiled bot modules.
+After installing dependencies, run the tests on Node.js 18.20.8 or 22.
+Both test commands compile the bot before loading it. To build the bot
+and game together, use `npm run build`.
 
 ```sh
-npm run build
 npm test
 ```
 
@@ -44,7 +51,11 @@ the installed yt-dlp and real provider requests, set the Spotify
 `.env` and run `npm run test:live`. The live suite uses a local receiver
 for inline answers. It does not need `API_TOKEN`, start polling, or send
 messages. Availability, rate limits and regional restrictions can change
-the results. The output shows each result type without signed media URLs.
+the results. The suite rejects timeouts and rate limits, checks the
+destination of fallback links and verifies the selected X video's ID.
+If an unexpected source error produces an expected link, the suite
+checks the link but reports the case as skipped. The output shows each
+result type without signed media URLs.
 
 ## Zero Signal easter egg
 

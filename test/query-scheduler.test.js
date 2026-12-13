@@ -4,11 +4,12 @@ import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
 import { createInlineHandler } from '../dist/inline-query.js'
 import { createQueryScheduler } from '../dist/query-scheduler.js'
+import { mediaResponse } from './media-fixtures.js'
 
 const url = 'https://x.com/example/status/1'
 
 function setup(t, overrides = {}) {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable()
   const loads = []
   const answers = []
   const schedule = createQueryScheduler({
@@ -103,6 +104,97 @@ test('deadlines cover queue time and late completion cannot answer twice', async
   assert.deepEqual(answers, [['active', 'timeout a'], ['waiting', 'timeout b']])
 })
 
+test('a delayed timer cannot let expired work start when a slot opens', async t => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const { schedule, loads, answers, tick } = setup(t, { concurrency: 1 })
+  schedule(1, 'active', 'a')
+  schedule(2, 'expired', 'b')
+  tick(500)
+  now = 1_000
+  schedule(3, 'waiting', 'c')
+  tick(500)
+
+  now = 8_000
+  schedule(1, 'clear', '')
+  loads[0].reject(loads[0].signal.reason)
+  await setImmediate()
+  assert.deepEqual(loads.map(load => load.query), ['a', 'c'])
+  loads[1].resolve('ready')
+  await setImmediate()
+  tick(8_000)
+  assert.deepEqual(answers, [['expired', 'timeout b'], ['waiting', 'ready']])
+})
+
+test('game and photo answers keep their debounce while all network slots are busy', async t => {
+  t.mock.timers.enable()
+  const exec = t.mock.method(ytdlp, 'exec', (args, flags, { signal }) =>
+    new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    }))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected network') })
+  const send = t.mock.fn(async () => true)
+  const gameUrl = 'https://example.com/game/'
+  const schedule = createInlineHandler({ answerInlineQuery: send }, gameUrl)
+  schedule(1, 'one', url)
+  schedule(2, 'two', 'https://x.com/example/status/2')
+  t.mock.timers.tick(500)
+  assert.equal(exec.mock.callCount(), 2)
+
+  const photo = 'https://www.tiktok.com/@alice/photo/123'
+  schedule(3, 'game', '/doom')
+  schedule(4, 'photo', photo)
+  schedule(5, 'discard', '/doom')
+  schedule(5, 'invalid', 'not a URL')
+  t.mock.timers.tick(499)
+  await setImmediate()
+  assert.equal(send.mock.callCount(), 0)
+  t.mock.timers.tick(1)
+  await setImmediate()
+  const answers = new Map(send.mock.calls.map(({ arguments: [id, ...value] }) => [id, value]))
+  assert.equal(send.mock.callCount(), 2)
+  assert.equal(answers.get('game')[1].button.web_app.url, gameUrl)
+  const [[result], options] = answers.get('photo')
+  assert.equal(result.title, 'TikTok photos')
+  assert.equal(result.input_message_content.entities[1].url, photo)
+  assert.equal(options.cache_time, 0)
+  assert.equal(fetch.mock.callCount(), 0)
+  schedule(1, 'stop-1', '')
+  schedule(2, 'stop-2', '')
+  await setImmediate()
+})
+
+test('playlist probes use the time left after extraction and return ready videos before expiry', async t => {
+  t.mock.timers.enable()
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const entries = [1, 2, 3, 4].map(n => ({
+    url: `https://video.twimg.com/${n}.mp4`, ext: 'mp4', protocol: 'https',
+    thumbnail: 'https://pbs.twimg.com/cover.jpg',
+  }))
+  t.mock.method(ytdlp, 'exec', async () => {
+    now += 7_000
+    return { stdout: JSON.stringify({ _type: 'playlist', entries }) }
+  })
+  const budget = new AbortController()
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => budget.signal, { times: 1 })
+  t.mock.method(globalThis, 'fetch', async target => {
+    if (target.pathname === '/4.mp4') budget.abort(new DOMException('Expired', 'TimeoutError'))
+    return mediaResponse(target)
+  })
+  const send = t.mock.fn(async () => true)
+  const schedule = createInlineHandler({ answerInlineQuery: send })
+  schedule(1, 'post', url)
+  t.mock.timers.tick(500)
+  await setImmediate()
+  t.mock.timers.tick(8_000)
+  const [remaining] = timeout.mock.calls[0].arguments
+  assert.ok(remaining > 0 && remaining < 1_000)
+  assert.equal(send.mock.callCount(), 1)
+  const [, results] = send.mock.calls[0].arguments
+  assert.deepEqual(results.map(item => item.video_url), entries.slice(0, 3).map(item => item.url))
+})
+
 test('source and delivery failures release capacity without retrying a send', async t => {
   const errors = t.mock.method(console, 'error', () => {})
   const send = t.mock.fn(async () => { throw new Error('test delivery') })
@@ -121,7 +213,7 @@ test('source and delivery failures release capacity without retrying a send', as
 })
 
 test('the bot cancels yt-dlp on replacement and only sends the latest deadline fallback', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable()
   const signals = []
   t.mock.method(ytdlp, 'exec', async (args, flags, options) => {
     const { signal } = options
