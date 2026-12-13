@@ -116,15 +116,22 @@ test('unsupported and ambiguous queries never contact an upstream service', asyn
 
 test('a tweet with no video currently fails before answering', async t => {
   t.mock.method(ytdlp, 'exec', async () => { throw new Error('No video could be found') })
-  await assert.rejects(query('https://x.com/jack/status/20'), /No video could be found/)
+  const answerInlineQuery = t.mock.fn()
+  await assert.rejects(
+    twitter.handle('https://x.com/jack/status/20', 'query', { answerInlineQuery }),
+    /No video could be found/,
+  )
+  assert.equal(answerInlineQuery.mock.callCount(), 0)
 })
 
 test('a TikTok gallery currently mislabels its music as a video', async t => {
+  const exec = extract(t, video)
   const music = 'https://v16.tiktokcdn.com/music.mp3'
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     code: 0, data: { play: music, music, images: ['/photo'], cover: '/cover.webp' },
   }))
   const { results: [result] } = await query('https://www.tiktok.com/@alice/photo/123')
+  assert.equal(exec.mock.callCount(), 0)
   assert.equal(result.video_url, music)
   assert.equal(result.mime_type, 'video/mp4')
 })
