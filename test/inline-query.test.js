@@ -322,3 +322,68 @@ test('caps the number of playlist entries before contacting media hosts', async 
   assert.equal(results.at(-1).title, '49')
   assert.equal(fetch.mock.callCount(), 100)
 })
+
+test('refreshes a truncated TikWM video once within the same source job', async t => {
+  const exec = extract(t, video)
+  let lookups = 0
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname === '/api/') {
+      const play = ++lookups === 1 ? '/short' : '/complete'
+      return Response.json({ code: 0, data: { size: 2953029, play, cover: '/cover.jpg' } })
+    }
+    if (url.pathname === '/short') {
+      return new Response(Buffer.alloc(20), {
+        status: 206,
+        headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-19/20' },
+      })
+    }
+    return mediaResponse(url)
+  })
+  const { results: [result] } = await query('https://www.tiktok.com/embed/v2/123')
+  assert.equal(result.video_url, 'https://www.tikwm.com/complete')
+  assert.equal(lookups, 2)
+  assert.equal(exec.mock.callCount(), 0)
+})
+
+test('a refreshed TikWM cover can recover a video that was never probed', async t => {
+  const exec = extract(t, video)
+  const requests = []
+  let cover = '/expired.jpg'
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url.pathname)
+    if (url.pathname === '/api/') {
+      return Response.json({ code: 0, data: { size: 2000, play: '/movie.mp4', cover } })
+    }
+    if (url.pathname === '/expired.jpg') {
+      cover = '/valid.jpg'
+      return new Response(null, { status: 403 })
+    }
+    return mediaResponse(url)
+  })
+  const { results: [result] } = await query('https://www.tiktok.com/@alice/video/123')
+  assert.equal(result.video_url, 'https://www.tikwm.com/movie.mp4')
+  assert.deepEqual(requests, ['/api/', '/expired.jpg', '/api/', '/valid.jpg', '/movie.mp4'])
+  assert.equal(exec.mock.callCount(), 0)
+})
+
+test('a repeated TikWM candidate is skipped and the job continues to yt-dlp', async t => {
+  const exec = extract(t, video)
+  let probes = 0
+  let lookups = 0
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname === '/api/') {
+      lookups++
+      return Response.json({ code: 0, data: { size: 2000, play: '/bad', cover: '/cover.jpg' } })
+    }
+    if (url.pathname === '/bad') {
+      probes++
+      return new Response(null, { status: 403 })
+    }
+    return mediaResponse(url)
+  })
+  const { results: [result] } = await query('https://www.tiktok.com/@alice/video/123')
+  assert.equal(result.video_url, video.url)
+  assert.equal(lookups, 2)
+  assert.equal(probes, 1)
+  assert.equal(exec.mock.callCount(), 1)
+})

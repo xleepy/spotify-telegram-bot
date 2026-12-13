@@ -81,7 +81,7 @@ export async function createPostResults(
   platform: 'instagram' | 'twitter',
   info: MediaInfo,
   url: URL,
-  signal?: AbortSignal,
+  { signal, expiresAt }: { signal?: AbortSignal, expiresAt?: number },
 ) {
   if (info._type !== 'playlist') {
     return [await createMediaResult(platform, info, url, signal)]
@@ -89,7 +89,10 @@ export async function createPostResults(
 
   const entries = Array.isArray(info.entries) ? info.entries.slice(0, MAX_RESULTS) : []
   const videos: InlineQueryResultVideo[] = []
-  const budget = withTimeout(8_000, signal)
+  // Stop probes before the scheduler replaces the entire response with a timeout.
+  const remaining = expiresAt === undefined ? 8_000 : Math.floor(expiresAt - performance.now()) - 100
+  if (remaining <= 0) throw new DOMException('Playlist timed out', 'TimeoutError')
+  const budget = withTimeout(remaining, signal)
   const batchSize = 3
   for (let i = 0; i < entries.length && !budget.aborted; i += batchSize) {
     const batch = entries.slice(i, i + batchSize).filter(entry => entry && typeof entry === 'object')

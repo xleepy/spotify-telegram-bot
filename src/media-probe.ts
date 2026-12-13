@@ -15,7 +15,7 @@ const MEDIA_HOSTS = [
   'byteoversea.com',
 ]
 const MP4_PREFIX_BYTES = 32
-const MAX_VIDEO_BYTES = 20 * 1024 * 1024
+export const MAX_VIDEO_BYTES = 20 * 1024 * 1024
 const MAX_REDIRECTS = 3
 const PROBE_TIMEOUT_MS = 1_500
 const TOTAL_TIMEOUT_MS = 3_500
@@ -99,6 +99,7 @@ export async function findAvailableVideo(
   candidates: readonly string[],
   thumbnail: string,
   signal?: AbortSignal,
+  onAttempt?: (url: string) => void,
 ): Promise<string | undefined> {
   signal?.throwIfAborted()
   if (!thumbnail || !candidates.length) return undefined
@@ -110,6 +111,7 @@ export async function findAvailableVideo(
 
   for (const candidate of new Set(candidates)) {
     if (budget.aborted) break
+    onAttempt?.(candidate)
     const available = await probe(candidate, 'video/mp4', budget)
     signal?.throwIfAborted()
     if (available) return candidate
