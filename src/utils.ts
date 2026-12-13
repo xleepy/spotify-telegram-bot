@@ -15,6 +15,7 @@ const TWITTER_RESERVED_PATHS = new Set([
   'notifications',
   'search',
   'settings',
+  'statuses',
   'share',
   'signup',
 ]);
@@ -26,6 +27,7 @@ const INSTAGRAM_RESERVED_PATHS = new Set([
   'reel',
   'reels',
   'stories',
+  'share',
   'tv',
 ]);
 
@@ -205,7 +207,7 @@ export function createPostCaption(
 
 function isDirectMp4(format: VideoFormat): format is VideoFormat & { url: string } {
   if (
-    !format.url ||
+    !format || typeof format.url !== 'string' ||
     (format.protocol !== 'http' && format.protocol !== 'https') ||
     format.ext !== 'mp4' ||
     format.vcodec === 'none'
@@ -225,19 +227,18 @@ function isDirectMp4(format: VideoFormat): format is VideoFormat & { url: string
 
 function hasOnlySilentFormats(info: VideoInfo): boolean {
   if (info.requested_formats?.length || (info.acodec && info.acodec !== 'none')) return false
-  return (info.formats ?? []).every(format => format.acodec === 'none')
+  return (info.formats ?? []).every(format => format?.acodec === 'none')
 }
 
-export function getBestVideoUrl(info: VideoInfo, { allowSilent = false } = {}): string | null {
+export function getVideoCandidates(info: VideoInfo, { allowSilent = false } = {}): string[] {
   const formats = (info.formats ?? []).filter(isDirectMp4)
   formats.sort((a, b) => (b.height ?? 0) - (a.height ?? 0))
   const candidates = isDirectMp4(info) ? [info, ...formats] : formats
-  const video = candidates.find(format => format.acodec !== 'none')
-  if (video) return video.url
+  const videos = candidates.filter(format => format.acodec !== 'none')
+  if (videos.length) return videos.map(format => format.url)
 
-  if (!allowSilent || !hasOnlySilentFormats(info)) return null
-  const standalone = candidates.find(format =>
+  if (!allowSilent || !hasOnlySilentFormats(info)) return []
+  return candidates.filter(format =>
     !format.manifest_url && format.container !== 'mp4_dash' && !format.format_id?.startsWith('dash-')
-  )
-  return standalone?.url ?? null
+  ).map(format => format.url)
 }

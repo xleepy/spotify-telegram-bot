@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import TelegramBot from 'node-telegram-bot-api'
+import { logFailure } from './failures.js'
 import { createInlineResolver } from './inline-query.js'
 
 const token = process.env.API_TOKEN
@@ -16,8 +17,8 @@ bot.on('inline_query', ({ query, id, from }) => {
     try {
       const answer = await resolve(query)
       if (answer) await bot.answerInlineQuery(id, answer.results, answer.options)
-    } catch {
-      console.error('Inline query handler failed')
+    } catch (error) {
+      logFailure('Telegram delivery', error)
     }
   }, 500)
   pendingQueries.set(from.id, timeout)
