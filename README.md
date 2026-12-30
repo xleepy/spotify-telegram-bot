@@ -35,6 +35,22 @@ The extractor ignores login cookies and local yt-dlp configuration.
 Instagram may still restrict access. `npm install` installs the
 standalone yt-dlp build with `curl-cffi`.
 
+## Running the bot
+
+Set `API_TOKEN`, run `npm run build`, then start one instance with
+`npm start`. The bot polls Telegram for updates. If switching from a
+webhook, call [deleteWebhook](https://core.telegram.org/bots/api#deletewebhook)
+with `drop_pending_updates` set to `false` before starting the bot to keep
+queued updates. The bot never removes a webhook automatically.
+
+The bot retries temporary failures during startup and polling. It exits
+with code 1 if Telegram rejects the token or repeated polling conflicts
+(HTTP 409) exhaust the retries. For a conflict, check for a second instance
+or an active webhook.
+
+The bot makes one delivery attempt per inline answer. It logs failures,
+including rate limits (HTTP 429), without resending the answer.
+
 ## Verification
 
 After installing dependencies, run the tests on Node.js 18.20.8 or 22.

@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import { setImmediate } from 'node:timers/promises'
+import test from 'node:test'
+import ytdlp from 'yt-dlp-exec'
+import { runTelegramBot } from '../dist/telegram.js'
+import { mediaResponse } from './media-fixtures.js'
+
+const gameUrl = 'https://example.com/game/'
+const photo = 'https://www.tiktok.com/@alice/photo/123'
+const botInfo = { id: 1, is_bot: true, username: 'test_bot', first_name: 'Test' }
+
+function ok(result) {
+  return Response.json({ ok: true, result })
+}
+
+function failure(status, retryAfter) {
+  return Response.json({
+    ok: false, error_code: status, description: 'private response',
+    parameters: { retry_after: retryAfter },
+  }, { status })
+}
+
+function inline(updateId, userId, id, query) {
+  return { update_id: updateId, inline_query: { from: { id: userId }, id, query, offset: '' } }
+}
+
+async function start(t, { getMe = () => ok(botInfo), polls = [], send = () => ok(true) } = {}) {
+  t.mock.timers.enable()
+  await setImmediate() // Let Node 18 emit the MockTimers warning before capturing bot errors.
+  const errors = t.mock.method(console, 'error', () => {})
+  const methods = []
+  const offsets = []
+  const answers = []
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    const url = new URL(target)
+    if (url.hostname !== 'api.telegram.org') return mediaResponse(url)
+    const method = url.pathname.split('/').at(-1)
+    methods.push(method)
+    const form = new URLSearchParams(options.body)
+    if (method === 'getMe') return getMe()
+    if (method === 'getUpdates') {
+      offsets.push(form.get('offset'))
+      // End the real polling loop with a fatal error once all fixtures have been read.
+      return polls[offsets.length - 1] ?? failure(401)
+    }
+    if (method === 'answerInlineQuery') {
+      answers.push(form)
+      return send()
+    }
+    return failure(400)
+  })
+  const stopped = runTelegramBot('123:test', gameUrl).catch(error => error)
+  await setImmediate()
+  async function tick(ms) {
+    t.mock.timers.tick(ms)
+    await setImmediate()
+  }
+  return { methods, offsets, answers, errors, stopped, tick }
+}
+
+test('startup backs off through network and server failures and honors retry_after', async t => {
+  let attempts = 0
+  const bot = await start(t, {
+    getMe() {
+      attempts++
+      if (attempts === 1) throw new Error('private connection details')
+      if (attempts === 2) return failure(503)
+      if (attempts === 3) return failure(429, 7)
+      return ok(botInfo)
+    },
+    polls: [ok([inline(10, 1, 'ready', '/doom')])],
+  })
+  for (const [index, delay] of [1_000, 2_000, 7_000].entries()) {
+    await bot.tick(delay - 1)
+    assert.equal(attempts, index + 1)
+    await bot.tick(1)
+    assert.equal(attempts, index + 2)
+  }
+  await bot.tick(500)
+  assert.equal(bot.answers[0].get('inline_query_id'), 'ready')
+  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments), [
+    ['Telegram polling', { category: 'NetworkError', status: undefined, retryAfter: undefined }],
+    ['Telegram polling', { category: 'TelegramApiError', status: 503, retryAfter: undefined }],
+    ['Telegram polling', { category: 'TelegramApiError', status: 429, retryAfter: 7 }],
+  ])
+  assert.equal((await bot.stopped).errorCode, 401)
+})
+
+test('an invalid token stops startup immediately', async t => {
+  const bot = await start(t, { getMe: () => failure(401) })
+  assert.equal((await bot.stopped).errorCode, 401)
+  assert.deepEqual(bot.methods, ['getMe'])
+})
+
+test('temporary polling failures are logged and invalid JSON resumes at the same offset', async t => {
+  const bot = await start(t, { polls: [
+    ok([inline(40, 1, 'first', '/doom'), { update_id: 41, message: {} }]),
+    failure(503),
+    new Response('private invalid JSON'),
+    ok([inline(42, 2, 'next', photo)]),
+  ] })
+  await bot.tick(1_000)
+  await bot.tick(1_000)
+  await bot.tick(500)
+  assert.deepEqual(bot.offsets, [null, '42', '42', '42', '43'])
+  assert.deepEqual(bot.answers.map(form => form.get('inline_query_id')), ['first', 'next'])
+  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments), [
+    ['Telegram polling', { category: 'TelegramApiError', status: 503, retryAfter: undefined }],
+    ['Telegram polling', { category: 'ParseError', status: undefined, retryAfter: undefined }],
+  ])
+  assert.equal((await bot.stopped).errorCode, 401)
+})
+
+test('persistent polling conflicts stop without deleting a webhook', async t => {
+  const bot = await start(t, { polls: Array.from({ length: 11 }, () => failure(409)) })
+  for (let i = 0; i < 10; i++) await bot.tick(5_000)
+  assert.equal((await bot.stopped).errorCode, 409)
+  assert.equal(bot.offsets.length, 11)
+  assert.ok(!bot.methods.includes('deleteWebhook'))
+})
+
+test('a malformed update is logged safely and does not discard the rest of the batch', async t => {
+  const bot = await start(t, { polls: [ok([
+    inline(1, 1, 'bad', { text: 'private' }),
+    inline(2, 2, 'good', '/doom'),
+  ])] })
+  await bot.tick(500)
+  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments), [
+    ['Telegram update', { category: 'TypeError', status: undefined, retryAfter: undefined }],
+  ])
+  assert.deepEqual(bot.answers.map(form => form.get('inline_query_id')), ['good'])
+  assert.deepEqual(bot.offsets, [null, '3'])
+  assert.equal((await bot.stopped).errorCode, 401)
+})
+
+test('the Telegram client delivers the latest query per user and preserves all result forms', async t => {
+  const video = {
+    title: 'Weekend 🎬', url: 'https://video.twimg.com/example.mp4',
+    protocol: 'https', ext: 'mp4', acodec: 'aac', thumbnail: 'https://pbs.twimg.com/example.jpg',
+  }
+  t.mock.method(ytdlp, 'exec', async () => ({ stdout: JSON.stringify(video) }))
+  const id = '98765432109876543210'
+  const bot = await start(t, { polls: [ok([
+    inline(1, 1, 'old', '/doom'),
+    inline(2, 1, id, photo),
+    inline(3, 2, 'game', '/doom'),
+    inline(4, 3, 'video', 'https://x.com/alice/status/123'),
+  ])] })
+  await bot.tick(499)
+  assert.equal(bot.answers.length, 0)
+  await bot.tick(1)
+  assert.equal(bot.answers.length, 3)
+  const answers = new Map(bot.answers.map(form => [form.get('inline_query_id'), form]))
+  const game = answers.get('game')
+  assert.deepEqual(JSON.parse(game.get('results')), [])
+  assert.equal(JSON.parse(game.get('button')).web_app.url, gameUrl)
+  assert.equal(game.get('cache_time'), '0')
+  const article = answers.get(id)
+  assert.equal(article.get('cache_time'), '0')
+  assert.equal(JSON.parse(article.get('results'))[0].input_message_content.entities[1].url, photo)
+  const [result] = JSON.parse(answers.get('video').get('results'))
+  assert.equal(result.video_url, video.url)
+  assert.equal(result.thumbnail_url, video.thumbnail)
+  assert.equal(result.caption, 'Weekend 🎬\n@alice')
+  assert.equal(bot.errors.mock.callCount(), 0)
+  assert.equal((await bot.stopped).errorCode, 401)
+})
+
+for (const [reason, send, category, status, retryAfter] of [
+  ['lost response', () => ({ status: 200, text: async () => { throw new Error('private') } }), 'NetworkError'],
+  ['server failure', () => failure(503), 'TelegramApiError', 503],
+  ['rate limit', () => failure(429, 2), 'TelegramApiError', 429, 2],
+]) {
+  test(`one HTTP attempt per inline answer on ${reason}`, async t => {
+    const bot = await start(t, { polls: [ok([inline(1, 1, 'send', '/doom')])], send })
+    await bot.tick(500)
+    await bot.tick(10_000)
+    assert.equal(bot.answers.length, 1)
+    assert.equal((await bot.stopped).errorCode, 401)
+    assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments), [
+      ['Telegram delivery', { category, status, retryAfter }],
+    ])
+  })
+}
