@@ -38,15 +38,20 @@ standalone yt-dlp build with `curl-cffi`.
 ## Running the bot
 
 Set `API_TOKEN`, run `npm run build`, then start one instance with
-`npm start`. The bot polls Telegram for updates. If switching from a
+`npm start`. The bot explicitly requests `inline_query` updates on every
+poll, replacing any previous update filter. If switching from a
 webhook, call [deleteWebhook](https://core.telegram.org/bots/api#deletewebhook)
 with `drop_pending_updates` set to `false` before starting the bot to keep
 queued updates. The bot never removes a webhook automatically.
 
-The bot retries temporary failures during startup and polling. It exits
-with code 1 if Telegram rejects the token or repeated polling conflicts
-(HTTP 409) exhaust the retries. For a conflict, check for a second instance
-or an active webhook.
+The bot retries temporary failures and malformed responses during startup
+and polling. The delay doubles from 1 to 30 seconds and respects longer
+`retry_after` values. Each successful read resets the delay, even when
+Telegram returns an empty list. A failed poll keeps the next update ID.
+
+An invalid token or a persistent polling conflict (HTTP 409) causes the
+bot to exit with code 1. For a conflict, the bot retries up to 10 times
+at five-second intervals. Check for a second instance or an active webhook.
 
 The bot makes one delivery attempt per inline answer. It logs failures,
 including rate limits (HTTP 429), without resending the answer.

@@ -1,3 +1,18 @@
+import ytdlp from 'yt-dlp-exec'
+
+export const exampleVideo = {
+  title: 'Weekend 🎬',
+  url: 'https://video.twimg.com/example.mp4',
+  protocol: 'https',
+  ext: 'mp4',
+  acodec: 'aac',
+  thumbnail: 'https://pbs.twimg.com/example.jpg',
+}
+
+export function mockExtraction(t, info) {
+  return t.mock.method(ytdlp, 'exec', async () => ({ stdout: JSON.stringify(info) }))
+}
+
 export function mediaResponse(url) {
   const jpeg = url.pathname.endsWith('.jpg')
   const bytes = jpeg
