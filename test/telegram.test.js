@@ -27,6 +27,13 @@ function inlineUpdate(updateId, userId, queryId, query) {
   return { update_id: updateId, inline_query: { from: { id: userId }, id: queryId, query, offset: '' } }
 }
 
+function pendingRequest(signal) {
+  signal.throwIfAborted()
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+}
+
 async function startTestBot(t, { getMe = () => ok(botInfo), polls = [], send = () => ok(true) } = {}) {
   t.mock.timers.enable()
   await setImmediate() // Let Node 18 emit the MockTimers warning before capturing bot errors.
@@ -34,42 +41,110 @@ async function startTestBot(t, { getMe = () => ok(botInfo), polls = [], send = (
   const methods = []
   const requests = []
   const answers = []
-  let endPoll
+  const controller = new AbortController()
   t.mock.method(globalThis, 'fetch', async (target, options) => {
     const url = new URL(target)
     if (url.hostname !== 'api.telegram.org') return mediaResponse(url)
     const method = url.pathname.split('/').at(-1)
     methods.push(method)
     const form = new URLSearchParams(options.body)
-    if (method === 'getMe') return getMe()
+    if (method === 'getMe') return getMe(options.signal)
     if (method === 'getUpdates') {
       const response = polls[requests.length]
       requests.push(form)
-      if (response) return response
-      return new Promise(resolve => { endPoll = resolve })
+      return response ?? pendingRequest(options.signal)
     }
     if (method === 'answerInlineQuery') {
       answers.push(form)
-      return send()
+      return send(options.signal)
     }
     return failure(400)
   })
-  const stopped = runTelegramBot('123:test', gameUrl).catch(error => error)
-  t.after(async () => {
-    if (!endPoll) return
-    endPoll(failure(401))
-    assert.equal((await stopped).errorCode, 401)
-  })
+  const stopped = runTelegramBot('123:test', gameUrl, controller.signal).catch(error => error)
+  function stop() {
+    controller.abort()
+    return stopped
+  }
+  t.after(stop)
   await setImmediate()
   async function tick(ms) {
     t.mock.timers.tick(ms)
     await setImmediate()
   }
   return {
-    methods, requests, answers, errors, stopped, tick,
+    methods, requests, answers, errors, stop, stopped, tick,
     get offsets() { return requests.map(form => form.get('offset')) },
   }
 }
+
+test('shutdown cancels pending startup without polling or logging an error', async t => {
+  const getMe = t.mock.fn(pendingRequest)
+  const bot = await startTestBot(t, { getMe })
+  assert.equal(await bot.stop(), undefined)
+  assert.deepEqual(bot.methods, ['getMe'])
+  assert.equal(getMe.mock.calls[0].arguments[0].aborted, true)
+  assert.equal(bot.errors.mock.callCount(), 0)
+})
+
+test('shutdown cancels the long poll and an in-flight answer without resending it', async t => {
+  const send = t.mock.fn(pendingRequest)
+  const bot = await startTestBot(t, {
+    polls: [ok([inlineUpdate(10, 1, 'sending', '/doom')])],
+    send,
+  })
+  await bot.tick(500)
+  assert.equal(await bot.stop(), undefined)
+  await bot.tick(10_000)
+  assert.deepEqual(bot.methods, ['getMe', 'getUpdates', 'getUpdates', 'answerInlineQuery'])
+  assert.equal(send.mock.calls[0].arguments[0].aborted, true)
+  assert.equal(bot.errors.mock.callCount(), 0)
+})
+
+test('shutdown interrupts backoff without another poll or an abort error', async t => {
+  const bot = await startTestBot(t, { polls: [failure(503)] })
+  assert.equal(await bot.stop(), undefined)
+  await bot.tick(1_000)
+  assert.deepEqual(bot.methods, ['getMe', 'getUpdates'])
+  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments[1].status), [503])
+})
+
+test('shutdown stops waiting after five seconds if a delivery ignores cancellation', async t => {
+  let release
+  const bot = await startTestBot(t, {
+    polls: [ok([inlineUpdate(10, 1, 'stuck', '/doom')])],
+    send: () => new Promise(resolve => { release = resolve }),
+  })
+  await bot.tick(500)
+  let finished = false
+  const done = bot.stop().then(() => { finished = true })
+  await setImmediate()
+  await bot.tick(4_999)
+  assert.equal(finished, false)
+  await bot.tick(1)
+  assert.equal(finished, true)
+  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments), [
+    ['Telegram shutdown', { category: 'TimeoutError', status: undefined, retryAfter: undefined }],
+  ])
+  release(ok(true))
+  await done
+  await setImmediate()
+  assert.equal(bot.answers.length, 1)
+})
+
+test('a fatal poll cancels pending queries before extraction and delivery', async t => {
+  const extract = mockExtraction(t, exampleVideo)
+  const bot = await startTestBot(t, { polls: [
+    ok([
+      inlineUpdate(1, 1, 'link', 'https://x.com/alice/status/123'),
+      inlineUpdate(2, 2, 'game', '/doom'),
+    ]),
+    failure(401),
+  ] })
+  assert.equal((await bot.stopped).errorCode, 401)
+  await bot.tick(500)
+  assert.equal(extract.mock.callCount(), 0)
+  assert.equal(bot.answers.length, 0)
+})
 
 test('startup backs off through network and server failures and honors retry_after', async t => {
   let attempts = 0
@@ -139,11 +214,30 @@ for (const { reason, response } of [
     reason: 'a gateway-specific error code',
     response: () => Response.json({ error_code: 1, message: 'private' }, { status: 503 }),
   },
+  {
+    reason: 'HTTP 503 with a contradictory Telegram error code',
+    response: () => Response.json({
+      ok: false, error_code: 1, description: 'private', parameters: { retry_after: 90 },
+    }, { status: 503 }),
+  },
   { reason: 'a null response', response: () => Response.json(null) },
+  { reason: 'a non-boolean success flag', response: () => Response.json({ ok: 'false', result: [] }) },
   { reason: 'an empty JSON object', response: () => Response.json({}) },
   { reason: 'a missing result', response: () => Response.json({ ok: true }) },
   { reason: 'a non-array result', response: () => ok({}) },
   { reason: 'an invalid update ID', response: () => ok([{ update_id: 'invalid' }]) },
+  { reason: 'a negative update ID', response: () => ok([{ update_id: -2 }]) },
+  { reason: 'an update preceding the requested offset', response: () => ok([{ update_id: 49 }]) },
+  { reason: 'an unsafe update ID', response: () => ok([{ update_id: Number.MAX_SAFE_INTEGER + 1 }]) },
+  { reason: 'an unsafe next offset', response: () => ok([{ update_id: Number.MAX_SAFE_INTEGER }]) },
+  {
+    reason: 'out-of-order updates',
+    response: () => ok([inlineUpdate(52, 2, 'discard', '/doom'), { update_id: 51 }]),
+  },
+  {
+    reason: 'duplicate update IDs',
+    response: () => ok([inlineUpdate(51, 2, 'discard', '/doom'), { update_id: 51 }]),
+  },
 ]) {
   test(`polling keeps the next offset after ${reason}`, async t => {
     const bot = await startTestBot(t, { polls: [
@@ -190,6 +284,18 @@ test('polling waits for retry_after and ignores malformed retry delays', async t
   assert.doesNotMatch(JSON.stringify(bot.errors.mock.calls), /private/)
 })
 
+test('retry_after longer than a Node timer is honored in cancellable chunks', async t => {
+  const bot = await startTestBot(t, { polls: [failure(429, 2_147_484), failure(429, 2_147_484)] })
+  await bot.tick(2_147_483_647)
+  assert.equal(bot.requests.length, 1)
+  await bot.tick(352)
+  assert.equal(bot.requests.length, 1)
+  await bot.tick(1)
+  assert.equal(bot.requests.length, 2)
+  assert.equal(await bot.stop(), undefined)
+  assert.equal(bot.errors.mock.callCount(), 2)
+})
+
 test('consecutive polling errors back off at the same offset until a batch succeeds', async t => {
   const bot = await startTestBot(t, { polls: [
     ok([inlineUpdate(40, 1, 'first', '/doom'), { update_id: 41, message: {} }]),
@@ -218,17 +324,23 @@ test('persistent polling conflicts stop without deleting a webhook', async t => 
   assert.ok(!bot.methods.includes('deleteWebhook'))
 })
 
-test('a malformed update is logged safely and does not discard the rest of the batch', async t => {
+test('malformed inline queries neither replace valid work nor block later updates', async t => {
   const bot = await startTestBot(t, { polls: [ok([
-    inlineUpdate(1, 1, 'bad', { text: 'private' }),
-    inlineUpdate(2, 2, 'good', '/doom'),
+    inlineUpdate(1, 1, 'first', '/doom'),
+    inlineUpdate(2, 1, null, '/doom'),
+    inlineUpdate(3, undefined, 'missing-user', '/doom'),
+    inlineUpdate(4, 1, 'bad', { text: 'private' }),
+    inlineUpdate(5, 2, 'last', '/doom'),
   ])] })
   await bot.tick(500)
-  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments), [
-    ['Telegram update', { category: 'TypeError', status: undefined, retryAfter: undefined }],
-  ])
-  assert.deepEqual(bot.answers.map(form => form.get('inline_query_id')), ['good'])
-  assert.deepEqual(bot.offsets, [null, '3'])
+  assert.equal(bot.errors.mock.callCount(), 3)
+  for (const call of bot.errors.mock.calls) {
+    assert.deepEqual(call.arguments, [
+      'Telegram update', { category: 'TypeError', status: undefined, retryAfter: undefined },
+    ])
+  }
+  assert.deepEqual(bot.answers.map(form => form.get('inline_query_id')), ['first', 'last'])
+  assert.deepEqual(bot.offsets, [null, '6'])
 })
 
 test('the Telegram client delivers the latest query per user and preserves all result forms', async t => {
@@ -260,6 +372,8 @@ test('the Telegram client delivers the latest query per user and preserves all r
 })
 
 for (const { reason, send, category, status, retryAfter } of [
+  { reason: 'missing delivery result', send: () => ok(undefined), category: 'ParseError' },
+  { reason: 'false delivery result', send: () => ok(false), category: 'ParseError' },
   {
     reason: 'lost response',
     send: () => ({ status: 200, text: async () => { throw new Error('private') } }),

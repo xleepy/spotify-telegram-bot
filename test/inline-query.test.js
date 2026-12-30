@@ -3,7 +3,7 @@ import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
 import { exampleVideo, mediaResponse, mockExtraction } from './media-fixtures.js'
 import { createInlineResolver } from '../dist/inline-query.js'
-import { createMediaResult } from '../dist/results.js'
+import { createMediaAnswer } from '../dist/results.js'
 
 const query = createInlineResolver('https://example.com/game/')
 
@@ -67,6 +67,28 @@ test('the game returns its Web App button without any media results', async () =
   assert.equal(options.button.web_app.url, 'https://example.com/game/')
 })
 
+test('a complete Spotify article keeps normal caching while a link-only article disables it', async t => {
+  const playlist = 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M'
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ title: 'Weekend' }))
+  const card = await query(playlist)
+  const link = await query('https://www.tiktok.com/@alice/photo/123')
+  assert.equal(card.results[0].type, 'article')
+  assert.equal(link.results[0].type, 'article')
+  assert.equal(card.options?.cache_time, undefined)
+  assert.equal(link.options.cache_time, 0)
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('an unavailable Instagram photo returns an uncached link to the original post', async t => {
+  const url = 'https://www.instagram.com/p/ABC/'
+  mockExtraction(t, { formats: [], thumbnail: 'https://scontent.cdninstagram.com/photo.jpg' })
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }))
+  const { results: [result], options } = await query(url)
+  assert.equal(result.type, 'article')
+  assert.equal(result.input_message_content.entities[1].url, url)
+  assert.equal(options.cache_time, 0)
+})
+
 test('unsupported and ambiguous queries never contact an upstream service', async t => {
   const exec = mockExtraction(t, exampleVideo)
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
@@ -100,8 +122,9 @@ test('TikTok galleries keep a link even when TikWM advertises the music as play'
     code: 0, data: { play: music, music, images: ['/photo'], cover: '/cover.webp' },
   }))
   for (const url of ['https://www.tiktok.com/@alice/photo/123', 'https://vm.tiktok.com/AbC123/']) {
-    const { results: [result] } = await query(url)
+    const { results: [result], options } = await query(url)
     assert.equal(result.type, 'article')
+    assert.equal(options.cache_time, 0)
     assert.equal(result.input_message_content.entities[1].url, url)
   }
   assert.equal(fetch.mock.callCount(), 1)
@@ -138,7 +161,8 @@ test('a failed media check preserves the requested attachment and query paramete
   const info = { ...exampleVideo, webpage_url: 'https://x.com/alice/status/123' }
   const fetch = t.mock.method(globalThis, 'fetch', async target =>
     target.href === exampleVideo.url ? new Response(null, { status: 403 }) : mediaResponse(target))
-  const result = await createMediaResult('twitter', info, url)
+  const { results: [result], options } = await createMediaAnswer('twitter', info, url)
+  assert.equal(options.cache_time, 0)
   assert.equal(fetch.mock.calls.at(-1).arguments[0].href, exampleVideo.url)
   assert.equal(result.type, 'article')
   assert.equal(result.input_message_content.entities[1].url, url.href)
@@ -246,7 +270,8 @@ test('X counts photos when selecting a video and never substitutes media from a 
 test('a playlist with no usable videos returns one link', async t => {
   mockExtraction(t, { _type: 'playlist', entries: [{ title: 'Image' }] })
   const url = 'https://www.instagram.com/p/ABC/'
-  const { results } = await query(url)
+  const { results, options } = await query(url)
+  assert.equal(options.cache_time, 0)
   assert.equal(results.length, 1)
   assert.equal(results[0].input_message_content.entities[1].url, url)
 })

@@ -42,10 +42,10 @@ test('concurrent 401s share one token refresh and retry each request once', asyn
     })
   })
 
-  const results = await Promise.all([resolveSpotify(track), resolveSpotify(track)])
+  const answers = await Promise.all([resolveSpotify(track), resolveSpotify(track)])
   assert.equal(tokens, 2)
   assert.deepEqual(headers, ['Bearer token1', 'Bearer token1', 'Bearer token2', 'Bearer token2'])
-  for (const result of results) {
+  for (const { results: [result] } of answers) {
     assert.equal(result.title, 'X, <Y>: A & B')
     assert.equal(result.thumbnail_url, cover.url)
     assert.equal(result.input_message_content.link_preview_options.url, track.href)
@@ -70,7 +70,7 @@ test('Spotify rejects malformed items and never embeds unexpected markup in link
 
   await assert.rejects(resolveSpotify(track), { name: 'SpotifyDataError' })
   await assert.rejects(resolveSpotify(track), { name: 'SpotifyDataError' })
-  const result = await resolveSpotify(track)
+  const { results: [result] } = await resolveSpotify(track)
   assert.equal(result.thumbnail_url, undefined)
   assert.equal(result.input_message_content.link_preview_options.url, track.href)
   assert.doesNotMatch(result.input_message_content.message_text, /example.com/)
@@ -108,7 +108,8 @@ test('one cancellation does not interrupt the other request during a token refre
   const first = resolveSpotify(track, controller.signal)
   const second = resolveSpotify(track)
   await assert.rejects(first, { name: 'AbortError' })
-  assert.equal((await second).title, 'A')
+  const { results: [result] } = await second
+  assert.equal(result.title, 'A')
   assert.equal(completed, 1)
 })
 
@@ -128,7 +129,7 @@ test('a public playlist uses oEmbed without authentication and ignores embedded 
     })
   })
 
-  const result = await resolveSpotify(playlist)
+  const { results: [result] } = await resolveSpotify(playlist)
   assert.equal(fetch.mock.callCount(), 1)
   assert.equal(result.title, 'Hits & More')
   assert.equal(result.thumbnail_width, 300)
@@ -148,7 +149,7 @@ test('a missing oEmbed playlist can still use the Web API', async t => {
     return Response.json({ name: 'Playlist', images: [cover] })
   })
 
-  const result = await resolveSpotify(playlist)
+  const { results: [result] } = await resolveSpotify(playlist)
   assert.equal(result.title, 'Playlist')
   assert.equal(result.thumbnail_url, cover.url)
 })

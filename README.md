@@ -22,8 +22,14 @@ The bot waits 500 ms after the last edit. Identical pending loads share
 one job, and the last subscriber leaving cancels it. Up to two jobs run
 at once. Each job has eight seconds including queue time after the
 initial delay. Local answers such as `/doom` and TikTok photo links skip
-the network queue. The bot returns up to 50 videos in post order and
+the loading queue. The bot returns up to 50 videos in post order and
 keeps verified videos when the time for checking the remaining files runs out.
+
+Delivery has a separate queue with up to four concurrent sends. Each user
+has nine seconds after debounce for a send to start, including one second
+for a timeout link after the eight-second loading budget. Joining an existing
+load keeps the new user's own delivery deadline. Editing the query cancels
+any answer still waiting to be sent.
 
 Explicit X video links use the public X embed endpoint. The bot checks
 the requested position against the original post's attachments, counting
@@ -47,14 +53,24 @@ queued updates. The bot never removes a webhook automatically.
 The bot retries temporary failures and malformed responses during startup
 and polling. The delay doubles from 1 to 30 seconds and respects longer
 `retry_after` values. Each successful read resets the delay, even when
-Telegram returns an empty list. A failed poll keeps the next update ID.
+Telegram returns an empty list. The HTTP status takes precedence over a
+conflicting error code in the response body. The bot checks the whole
+batch of update IDs before scheduling queries. Invalid or unordered IDs
+leave the offset unchanged. A malformed inline query with a valid update ID
+is logged and skipped so the rest of the batch can run.
 
 An invalid token or a persistent polling conflict (HTTP 409) causes the
 bot to exit with code 1. For a conflict, the bot retries up to 10 times
 at five-second intervals. Check for a second instance or an active webhook.
 
-The bot makes one delivery attempt per inline answer. It logs failures,
-including rate limits (HTTP 429), without resending the answer.
+The bot advances the offset after scheduling a batch. Pending queries live
+in memory and can be lost on restart. Each send gets one attempt. A rate
+limit (HTTP 429), lost response or missing confirmation is logged without
+resending the answer.
+
+On SIGINT, SIGTERM or a fatal polling error the bot cancels polling,
+retry waits, pending work and active requests. It waits up to five seconds
+for active jobs and sends to settle.
 
 ## Verification
 

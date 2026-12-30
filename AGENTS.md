@@ -30,9 +30,10 @@ for user-visible behavior.
   isolates a library. Inline a pass-through that adds no meaning or contract.
   Put new logic beside the rule it changes before considering `src/utils.ts`.
 - For a new platform, extend `parseSource` (`src/urls.ts`) and register the
-  resolver in `sources` (`src/inline-query.ts`). Let handlers return results,
-  `src/query-scheduler.ts` manage shared work and deadlines, and
-  `createInlineHandler` deliver answers via `answerInlineQuery`.
+  handler in `sources` (`src/inline-query.ts`). A handler can provide a
+  `localAnswer` or load a complete answer. Use `createLinkAnswer` for
+  uncached links. Let `src/query-scheduler.ts` manage shared work and
+  deadlines and `src/delivery-queue.ts` limit concurrent sends.
 - In `game/`, keep mission rules in `level.ts`, input in `controls.ts` and
   rendering in `display.ts`. Coordinate them in `game.ts`.
 
@@ -45,7 +46,7 @@ for user-visible behavior.
 - Preserve distinctions that affect behavior. A `candidate` becomes an
   `availableVideo` only after `findAvailableVideo` succeeds. Distinguish
   `userId` from `queryId` and a duration (`timeoutMs`) from a deadline
-  (`expiresAt`). Name predicates after the decision, e.g. `isTikTokGallery`.
+  (`expiresAt`). Name predicates after the decision, e.g. `isAvailablePhoto`.
 - Translate provider field names at the boundary. For example,
   `getTikwmPost` turns `hdplay`, `play` and `wmplay` into `candidates`.
   Keep wire names such as `video_url` in the Telegram payload.
@@ -60,8 +61,9 @@ for user-visible behavior.
   using a library API. Prefer existing Node.js built-ins and library features
   compatible with the supported Node versions. Reuse `node-telegram-bot-api`
   types for results and options. Validate external data where it enters.
-- Keep bot startup (`dotenv/config` and polling) in `src/index.ts`, provider
-  API requests in `src/api/` and `yt-dlp-exec` arguments and type workarounds
+- Keep startup and process signals in `src/index.ts`, polling and shutdown
+  in `src/telegram.ts`, retry decisions in `src/retry.ts`, provider API
+  requests in `src/api/` and `yt-dlp-exec` arguments and type workarounds
   in `src/media.ts`. The npm `postinstall` script downloads and verifies
   the standalone yt-dlp binary.
 - Pass the job's `AbortSignal` to cancellable work. Preserve the original

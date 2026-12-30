@@ -1,76 +1,80 @@
-import {
-  type Bot, isPollConflict, isTransientError, ParseError, TelegramApiError,
-} from 'node-telegram-bot-api'
-import { initializeBot, INLINE_QUERY, readUpdates } from './api/telegram.js'
-import { logFailure, retryAfterSeconds } from './failures.js'
+import timers from 'node:timers/promises'
+import { classifyReadFailure, createTelegramApi, readUpdates, verifyBot } from './api/telegram.js'
+import { logFailure } from './failures.js'
 import { createInlineHandler } from './inline-query.js'
+import { planRetry, type ReadOperation } from './retry.js'
 
-const INITIAL_RETRY_MS = 1_000
-const MAX_BACKOFF_MS = 30_000
-const MAX_POLL_CONFLICTS = 10
-const CONFLICT_RETRY_MS = 5_000
+const SHUTDOWN_TIMEOUT_MS = 5_000
+const MAX_TIMER_MS = 2_147_483_647
 
 function logPollingFailure(error: unknown) {
   logFailure('Telegram polling', error)
 }
 
-async function waitForRetry(error: unknown, delayMs: number) {
-  logPollingFailure(error)
-  const retryAfterMs = (retryAfterSeconds(error) ?? 0) * 1_000
-  await new Promise(resolve => setTimeout(resolve, Math.max(delayMs, retryAfterMs)))
+async function waitForRetry(delayMs: number, signal: AbortSignal) {
+  // Node turns an overflowing timeout into a 1 ms timer.
+  while (delayMs > 0) {
+    const chunk = Math.min(delayMs, MAX_TIMER_MS)
+    await timers.setTimeout(chunk, undefined, { signal })
+    delayMs -= chunk
+  }
 }
 
-async function retryRead<T>(read: () => Promise<T>, maxConflicts = 0): Promise<T> {
-  let conflicts = 0
-  let retryDelayMs = INITIAL_RETRY_MS
+async function retryRead<T>(operation: ReadOperation, signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+  let retry
   while (true) {
+    signal.throwIfAborted()
     try {
       return await read()
     } catch (error) {
-      if (isPollConflict(error)) {
-        if (conflicts >= maxConflicts) throw error
-        conflicts++
-        await waitForRetry(error, CONFLICT_RETRY_MS)
-        continue
-      }
-      conflicts = 0
-      const failure = error instanceof TelegramApiError && !Number.isInteger(error.errorCode)
-        ? new ParseError('Missing Telegram error code')
-        : error
-      if (!isTransientError(failure) && !(failure instanceof ParseError)) throw failure
-      await waitForRetry(failure, retryDelayMs)
-      retryDelayMs = Math.min(retryDelayMs * 2, MAX_BACKOFF_MS)
+      signal.throwIfAborted()
+      retry = planRetry(operation, classifyReadFailure(error), retry)
+      if (!retry) throw error
+      logPollingFailure(error)
+      await waitForRetry(retry.delayMs, signal)
     }
   }
 }
 
-function registerInlineQueries(bot: Bot, gameUrl?: string) {
-  const handleQuery = createInlineHandler(bot.api, gameUrl)
-  bot.catch(error => logFailure('Telegram update', error))
-  bot.on(INLINE_QUERY, ctx => {
-    const query = ctx.inlineQuery
-    if (query) handleQuery(query.from.id, query.id, query.query)
+async function finishPending(work: Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<void>(resolve => {
+    timer = setTimeout(() => {
+      logFailure('Telegram shutdown', new DOMException('Shutdown timed out', 'TimeoutError'))
+      resolve()
+    }, SHUTDOWN_TIMEOUT_MS)
   })
-}
-
-async function pollWithRecovery(bot: Bot) {
-  let resumeOffset: number | undefined
-  while (true) {
-    const updates = await retryRead(() => readUpdates(bot.api, resumeOffset), MAX_POLL_CONFLICTS)
-    for (const update of updates) {
-      await bot.handleUpdate(update)
-      resumeOffset = update.update_id + 1
-    }
+  try {
+    await Promise.race([work, deadline])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
-export async function runTelegramBot(token: string, gameUrl?: string) {
+export async function runTelegramBot(token: string, gameUrl?: string, shutdown?: AbortSignal) {
+  if (shutdown?.aborted) return
+  const controller = new AbortController()
+  const { signal } = controller
+  const stop = () => controller.abort()
+  const api = createTelegramApi(token)
+  const schedule = createInlineHandler(api, gameUrl, signal)
+  shutdown?.addEventListener('abort', stop, { once: true })
+
   try {
-    const bot = await retryRead(() => initializeBot(token))
-    registerInlineQueries(bot, gameUrl)
-    await pollWithRecovery(bot)
+    await retryRead('startup', signal, () => verifyBot(api, signal))
+    let offset: number | undefined
+    while (!signal.aborted) {
+      const batch = await retryRead('poll', signal, () => readUpdates(api, offset, signal))
+      for (const query of batch.queries) schedule(query.userId, query.id, query.text)
+      offset = batch.nextOffset
+    }
   } catch (error) {
+    if (signal.aborted) return
     logPollingFailure(error)
     throw error
+  } finally {
+    shutdown?.removeEventListener('abort', stop)
+    stop()
+    await finishPending(schedule.drain())
   }
 }

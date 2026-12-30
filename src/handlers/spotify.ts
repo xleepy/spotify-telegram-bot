@@ -6,7 +6,7 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-export async function resolveSpotify(url: URL, signal?: AbortSignal): Promise<InlineQueryResultArticle> {
+export async function resolveSpotify(url: URL, signal?: AbortSignal) {
   const { name, artists, image } = await getSpotifyMetadata(url, signal)
   const title = artists.length ? `${artists.join(', ')}: ${name}` : name
   const lines = [
@@ -18,7 +18,7 @@ export async function resolveSpotify(url: URL, signal?: AbortSignal): Promise<In
     lines.push(`<a href="${search}">Youtube</a>`)
   }
 
-  return {
+  const article: InlineQueryResultArticle = {
     id: randomUUID(),
     type: 'article',
     title,
@@ -32,4 +32,5 @@ export async function resolveSpotify(url: URL, signal?: AbortSignal): Promise<In
       link_preview_options: { url: url.href, prefer_large_media: true },
     },
   }
+  return { results: [article] }
 }

@@ -12,28 +12,29 @@ import {
   pickUsername,
 } from './utils.js'
 
-export function createMediaArticle(
+export function createLinkAnswer(
   title: string,
   url: string,
   username?: string,
-): InlineQueryResultArticle {
+) {
   const { caption, caption_entities: entities } = createPostCaption(title, url, username)
-  return {
+  const article: InlineQueryResultArticle = {
     type: 'article',
     id: randomUUID(),
     title,
     input_message_content: { message_text: caption, entities },
   }
+  return { results: [article], options: { cache_time: 0 } }
 }
 
-export function createVideoResult(post: {
+export function createVideoAnswer(post: {
   title: string
   url: string
   username?: string
   video: string
   thumbnail: string
-}): InlineQueryResultVideo {
-  return {
+}) {
+  const video: InlineQueryResultVideo = {
     type: 'video',
     id: randomUUID(),
     video_url: post.video,
@@ -42,6 +43,7 @@ export function createVideoResult(post: {
     title: post.title,
     ...createPostCaption(post.title, post.url, post.username),
   }
+  return { results: [video] }
 }
 
 export function mediaTitle(value: unknown, fallback: string) {
@@ -49,12 +51,12 @@ export function mediaTitle(value: unknown, fallback: string) {
   return title.slice(0, 256).replace(/[\uD800-\uDBFF]$/, '')
 }
 
-export async function createMediaResult(
+export async function createMediaAnswer(
   platform: MediaPlatform,
   info: MediaInfo,
   url: URL,
   signal?: AbortSignal,
-): Promise<InlineQueryResultArticle | InlineQueryResultVideo> {
+) {
   const defaultTitle = { instagram: 'Instagram Video', twitter: 'Twitter Video', tiktok: 'TikTok Video' }
   const title = mediaTitle(info.title, defaultTitle[platform])
   const postUrl = platform !== 'tiktok' && typeof info.webpage_url === 'string'
@@ -66,25 +68,26 @@ export async function createMediaResult(
 
   const video = await findAvailableVideo(candidates, thumbnail, signal)
   if (video) {
-    return createVideoResult({ title, url: postUrl, username, video, thumbnail })
+    return createVideoAnswer({ title, url: postUrl, username, video, thumbnail })
   }
 
-  const article = createMediaArticle(title, url.href, username)
+  const answer = createLinkAnswer(title, url.href, username)
   if (platform === 'tiktok') {
+    const [article] = answer.results
     article.description = info.uploader || info.channel || defaultTitle.tiktok
     if (thumbnail && !candidates.length) article.thumbnail_url = thumbnail
   }
-  return article
+  return answer
 }
 
-export async function createPostResults(
+export async function createPostAnswer(
   platform: 'instagram' | 'twitter',
   info: MediaInfo,
   url: URL,
   { signal, expiresAt }: { signal?: AbortSignal, expiresAt?: number },
 ) {
   if (info._type !== 'playlist') {
-    return [await createMediaResult(platform, info, url, signal)]
+    return createMediaAnswer(platform, info, url, signal)
   }
 
   const entries = Array.isArray(info.entries) ? info.entries.slice(0, MAX_RESULTS) : []
@@ -97,15 +100,17 @@ export async function createPostResults(
   for (let i = 0; i < entries.length && !budget.aborted; i += batchSize) {
     const batch = entries.slice(i, i + batchSize).filter(entry => entry && typeof entry === 'object')
     const results = await Promise.allSettled(batch.map(entry =>
-      createMediaResult(platform, entry, url, budget),
+      createMediaAnswer(platform, entry, url, budget),
     ))
     for (const result of results) {
-      if (result.status === 'fulfilled' && 'video_url' in result.value) videos.push(result.value)
+      if (result.status !== 'fulfilled') continue
+      const [item] = result.value.results
+      if ('video_url' in item) videos.push(item)
     }
   }
 
   signal?.throwIfAborted()
-  if (videos.length) return videos
+  if (videos.length) return { results: videos }
   budget.throwIfAborted()
-  return [createMediaArticle('No available videos in this post.', url.href)]
+  return createLinkAnswer('No available videos in this post.', url.href)
 }

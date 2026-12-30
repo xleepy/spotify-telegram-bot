@@ -1,27 +1,30 @@
-import type { Api, AnswerInlineQueryParams } from 'node-telegram-bot-api'
+import { createInlineSender, type InlineApi, type InlinePayload } from './api/telegram.js'
 import { createGameAnswer } from './handlers/doom.js'
 import { resolveInstagram } from './handlers/instagram.js'
 import { resolveSpotify } from './handlers/spotify.js'
-import { isTikTokGallery, resolveTikTok } from './handlers/tiktok.js'
+import { tiktok } from './handlers/tiktok.js'
 import { resolveTwitter } from './handlers/twitter.js'
 import { NoVideoError } from './media.js'
 import { logFailure } from './failures.js'
-import { createMediaArticle } from './results.js'
+import { createLinkAnswer } from './results.js'
 import { parseSource, type Source } from './urls.js'
 import { createQueryScheduler } from './query-scheduler.js'
 import { normalizeInlineQuery } from './utils.js'
 
-export type InlineAnswer = {
-  results: AnswerInlineQueryParams['results']
-  options?: Pick<AnswerInlineQueryParams, 'button' | 'cache_time'>
+export type InlineAnswer = InlinePayload & {
   fallback?: keyof typeof fallbackTitles
 }
 
-const sources = {
-  spotify: resolveSpotify,
-  twitter: resolveTwitter,
-  instagram: resolveInstagram,
-  tiktok: resolveTikTok,
+interface SourceHandler {
+  localAnswer?: (url: URL) => InlineAnswer | undefined
+  load: (url: URL, signal?: AbortSignal, expiresAt?: number) => Promise<InlineAnswer>
+}
+
+const sources: Record<Source['platform'], SourceHandler> = {
+  spotify: { load: resolveSpotify },
+  twitter: { load: resolveTwitter },
+  instagram: { load: resolveInstagram },
+  tiktok,
 }
 
 const fallbackTitles = {
@@ -32,65 +35,73 @@ const fallbackTitles = {
   failed: 'Cannot load this post. Open the original.',
 }
 
-function linkAnswer(source: Source, reason: keyof typeof fallbackTitles): InlineAnswer {
-  return {
-    results: [createMediaArticle(fallbackTitles[reason], source.url.href)],
-    options: { cache_time: 0 },
-    fallback: reason,
+function fallback(source: Source, reason: keyof typeof fallbackTitles): InlineAnswer {
+  return { ...createLinkAnswer(fallbackTitles[reason], source.url.href), fallback: reason }
+}
+
+function loadFailure(source: Source, error: unknown) {
+  if (error instanceof NoVideoError) return fallback(source, 'noVideo')
+  logFailure(source.platform, error)
+  if (error instanceof Error && 'status' in error) {
+    if (error.status === 429) return fallback(source, 'rateLimited')
+    if (error.status === 404) return fallback(source, 'notFound')
+  }
+  if (error instanceof Error && (error.name === 'TimeoutError' || ('timedOut' in error && error.timedOut))) {
+    return fallback(source, 'timeout')
+  }
+  return fallback(source, 'failed')
+}
+
+function createQueryPlanner(gameUrl?: string) {
+  const game = createGameAnswer(gameUrl)
+
+  return (query: string) => {
+    if (query === '/doom') return { kind: 'ready', value: game } as const
+    const source = parseSource(query)
+    if (!source) return { kind: 'ready', value: undefined } as const
+
+    const handler = sources[source.platform]
+    const local = handler.localAnswer?.(source.url)
+    if (local) return { kind: 'ready', value: local } as const
+
+    return {
+      kind: 'load',
+      async resolve(signal?: AbortSignal, expiresAt?: number) {
+        try {
+          return await handler.load(source.url, signal, expiresAt)
+        } catch (error) {
+          signal?.throwIfAborted()
+          return loadFailure(source, error)
+        }
+      },
+      onTimeout: () => fallback(source, 'timeout'),
+    } as const
   }
 }
 
 export function createInlineResolver(gameUrl?: string) {
-  const game = createGameAnswer(gameUrl)
-
+  const prepare = createQueryPlanner(gameUrl)
   return async (query: string, signal?: AbortSignal, expiresAt?: number): Promise<InlineAnswer | undefined> => {
-    const text = normalizeInlineQuery(query)
-    if (text === '/doom') return game
-
-    const source = parseSource(text)
-    if (!source) return
-    try {
-      const resolved = await sources[source.platform](source.url, signal, expiresAt)
-      const results = Array.isArray(resolved) ? resolved : [resolved]
-      const linkOnly = results[0]?.type === 'article' && source.platform !== 'spotify'
-      return { results, options: linkOnly ? { cache_time: 0 } : undefined }
-    } catch (error) {
-      signal?.throwIfAborted()
-      if (error instanceof NoVideoError) return linkAnswer(source, 'noVideo')
-      logFailure(source.platform, error)
-      if (error instanceof Error && 'status' in error) {
-        if (error.status === 429) return linkAnswer(source, 'rateLimited')
-        if (error.status === 404) return linkAnswer(source, 'notFound')
-      }
-      if (error instanceof Error && (error.name === 'TimeoutError' || ('timedOut' in error && error.timedOut))) {
-        return linkAnswer(source, 'timeout')
-      }
-      return linkAnswer(source, 'failed')
-    }
+    const plan = prepare(normalizeInlineQuery(query))
+    return plan.kind === 'ready' ? plan.value : plan.resolve(signal, expiresAt)
   }
 }
 
-export function createInlineScheduler(answer: (id: string, value: InlineAnswer) => Promise<void>, gameUrl?: string) {
-  const resolve = createInlineResolver(gameUrl)
-  return createQueryScheduler({
-    resolve,
-    requiresLoad(query) {
-      const source = parseSource(query)
-      if (!source) return false
-      return source.platform !== 'tiktok' || !isTikTokGallery(source.url)
-    },
-    onTimeout(query) {
-      const source = parseSource(query)
-      if (source) return linkAnswer(source, 'timeout')
-    },
-    async answer(id, value) {
-      if (value) await answer(id, value)
+export function createInlineScheduler(
+  answer: (id: string, value: InlineAnswer) => Promise<void>,
+  gameUrl?: string,
+  signal?: AbortSignal,
+) {
+  return createQueryScheduler<InlineAnswer>({
+    prepare: createQueryPlanner(gameUrl),
+    answer,
+    signal,
+    onDeliveryError(error) {
+      if (!signal?.aborted) logFailure('Telegram delivery', error)
     },
   })
 }
 
-export function createInlineHandler(api: Pick<Api, 'answerInlineQuery'>, gameUrl?: string) {
-  return createInlineScheduler(async (id, value) => {
-    await api.answerInlineQuery({ inline_query_id: id, results: value.results, ...value.options })
-  }, gameUrl)
+export function createInlineHandler(api: InlineApi, gameUrl?: string, signal?: AbortSignal) {
+  return createInlineScheduler(createInlineSender(api, signal), gameUrl, signal)
 }
