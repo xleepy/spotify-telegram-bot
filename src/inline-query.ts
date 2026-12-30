@@ -1,5 +1,4 @@
-import type TelegramBot from 'node-telegram-bot-api'
-import type { AnswerInlineQueryParams } from 'node-telegram-bot-api'
+import type { Api, AnswerInlineQueryParams } from 'node-telegram-bot-api'
 import { createGameAnswer } from './handlers/doom.js'
 import { resolveInstagram } from './handlers/instagram.js'
 import { resolveSpotify } from './handlers/spotify.js'
@@ -90,8 +89,8 @@ export function createInlineScheduler(answer: (id: string, value: InlineAnswer) 
   })
 }
 
-export function createInlineHandler(bot: Pick<TelegramBot, 'answerInlineQuery'>, gameUrl?: string) {
+export function createInlineHandler(api: Pick<Api, 'answerInlineQuery'>, gameUrl?: string) {
   return createInlineScheduler(async (id, value) => {
-    await bot.answerInlineQuery(id, value.results, value.options)
+    await api.answerInlineQuery({ inline_query_id: id, results: value.results, ...value.options })
   }, gameUrl)
 }

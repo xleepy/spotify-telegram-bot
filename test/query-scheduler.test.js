@@ -151,13 +151,14 @@ test('game and photo answers keep their debounce while all network slots are bus
   assert.equal(send.mock.callCount(), 0)
   t.mock.timers.tick(1)
   await setImmediate()
-  const answers = new Map(send.mock.calls.map(({ arguments: [id, ...value] }) => [id, value]))
+  const answers = new Map(send.mock.calls.map(({ arguments: [params] }) =>
+    [params.inline_query_id, params]))
   assert.equal(send.mock.callCount(), 2)
-  assert.equal(answers.get('game')[1].button.web_app.url, gameUrl)
-  const [[result], options] = answers.get('photo')
+  assert.equal(answers.get('game').button.web_app.url, gameUrl)
+  const { results: [result], cache_time: cacheTime } = answers.get('photo')
   assert.equal(result.title, 'TikTok photos')
   assert.equal(result.input_message_content.entities[1].url, photo)
-  assert.equal(options.cache_time, 0)
+  assert.equal(cacheTime, 0)
   assert.equal(fetch.mock.callCount(), 0)
   schedule(1, 'stop-1', '')
   schedule(2, 'stop-2', '')
@@ -191,7 +192,7 @@ test('playlist probes use the time left after extraction and return ready videos
   const [remaining] = timeout.mock.calls[0].arguments
   assert.ok(remaining > 0 && remaining < 1_000)
   assert.equal(send.mock.callCount(), 1)
-  const [, results] = send.mock.calls[0].arguments
+  const [{ results }] = send.mock.calls[0].arguments
   assert.deepEqual(results.map(item => item.video_url), entries.slice(0, 3).map(item => item.url))
 })
 
@@ -234,8 +235,8 @@ test('the bot cancels yt-dlp on replacement and only sends the latest deadline f
   await setImmediate()
   assert.equal(signals[1].reason.name, 'TimeoutError')
   assert.equal(send.mock.callCount(), 1)
-  const [id, [result], options] = send.mock.calls[0].arguments
+  const [{ inline_query_id: id, results: [result], cache_time: cacheTime }] = send.mock.calls[0].arguments
   assert.equal(id, 'new')
   assert.equal(result.input_message_content.entities[1].url, next)
-  assert.equal(options.cache_time, 0)
+  assert.equal(cacheTime, 0)
 })
