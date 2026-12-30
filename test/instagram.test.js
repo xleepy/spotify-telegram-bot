@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import ytdlp from 'yt-dlp-exec'
-import { createMediaResult } from '../dist/results.js'
+import { createMediaAnswer } from '../dist/results.js'
 import { extractMedia } from '../dist/media.js'
 import { mediaResponse } from './media-fixtures.js'
 import { getVideoCandidates } from '../dist/utils.js'
@@ -24,8 +24,9 @@ const dash = {
 const audio = { ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.5' }
 const thumbnail = 'https://scontent.cdninstagram.com/cover.jpg'
 
-function instagramResult(info) {
-  return createMediaResult('instagram', { thumbnail, ...info }, reel)
+async function instagramResult(info) {
+  const { results: [result] } = await createMediaAnswer('instagram', { thumbnail, ...info }, reel)
+  return result
 }
 
 test('only Instagram requests IPv4 from yt-dlp', async t => {
@@ -76,5 +77,6 @@ test('other platforms still reject silent MP4s', async t => {
   t.mock.method(globalThis, 'fetch', mediaResponse)
   assert.deepEqual(getVideoCandidates(silent), [])
   const tweet = new URL('https://x.com/example/status/1')
-  assert.equal((await createMediaResult('twitter', { ...silent, thumbnail }, tweet)).type, 'article')
+  const { results: [result] } = await createMediaAnswer('twitter', { ...silent, thumbnail }, tweet)
+  assert.equal(result.type, 'article')
 })

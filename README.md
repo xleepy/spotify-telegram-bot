@@ -22,8 +22,14 @@ The bot waits 500 ms after the last edit. Identical pending loads share
 one job, and the last subscriber leaving cancels it. Up to two jobs run
 at once. Each job has eight seconds including queue time after the
 initial delay. Local answers such as `/doom` and TikTok photo links skip
-the network queue. The bot returns up to 50 videos in post order and
+the loading queue. The bot returns up to 50 videos in post order and
 keeps verified videos when the time for checking the remaining files runs out.
+
+Delivery has a separate queue with up to four concurrent sends. Each user
+has nine seconds after debounce for a send to start, including one second
+for a timeout link after the eight-second loading budget. Joining an existing
+load keeps the new user's own delivery deadline. Editing the query cancels
+any answer still waiting to be sent.
 
 Explicit X video links use the public X embed endpoint. The bot checks
 the requested position against the original post's attachments, counting
@@ -34,6 +40,43 @@ Public Instagram posts use anonymous Chrome impersonation over IPv4.
 The extractor ignores login cookies and local yt-dlp configuration.
 Instagram may still restrict access. `npm install` installs the
 standalone yt-dlp build with `curl-cffi`.
+
+## Running the bot
+
+Set `API_TOKEN`, run `npm run build`, then start one instance with
+`npm start`. The bot explicitly requests `inline_query` updates on every
+poll, replacing any previous update filter. If switching from a
+webhook, call [deleteWebhook](https://core.telegram.org/bots/api#deletewebhook)
+with `drop_pending_updates` set to `false` before starting the bot to keep
+queued updates. The bot never removes a webhook automatically.
+
+The bot retries temporary failures (including HTTP 408) and malformed
+responses during startup and polling. The delay doubles from 1 to 30
+seconds and respects longer `retry_after` values. Each successful read
+resets the delay, even when Telegram returns an empty list. The bot uses
+the HTTP error status even if the body is truncated or reports another code.
+
+The bot checks all update IDs before scheduling a batch. Invalid or
+unordered IDs prevent the offset from advancing. A malformed inline query
+with a valid update ID is logged and skipped so the rest of the batch can run.
+After scheduling, the bot requests the next ID to acknowledge the batch.
+It drops the offset after an empty poll or after 24 hours without a
+successful poll, so it can accept lower IDs after a long idle period.
+Pending queries live in memory and can be lost on restart.
+
+An invalid token or a persistent polling conflict (HTTP 409) causes the
+bot to exit with code 1. For a conflict, the bot retries up to 10 times
+at five-second intervals. Check for a second instance or an active webhook.
+
+Each send gets one attempt. The Telegram client rejects redirects to
+prevent a second POST. A rate limit (HTTP 429), timeout, lost response
+or missing confirmation is logged without resending the answer.
+
+On SIGINT, SIGTERM or a fatal polling error the bot cancels polling,
+retry waits, pending work, active requests and running yt-dlp processes.
+Shutdown also cancels a shared Spotify token request. Cancelling one query
+leaves that request available to other queries. The bot waits up to five
+seconds for active jobs and sends to settle.
 
 ## Verification
 

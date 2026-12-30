@@ -13,10 +13,12 @@ function setup(t, overrides = {}) {
   const loads = []
   const answers = []
   const schedule = createQueryScheduler({
-    resolve: (query, signal) =>
-      new Promise((resolve, reject) => loads.push({ query, signal, resolve, reject })),
+    prepare: query => ({
+      kind: 'load',
+      resolve: signal => new Promise((resolve, reject) => loads.push({ query, signal, resolve, reject })),
+      onTimeout: () => 'timeout ' + query,
+    }),
     answer: async (id, value) => answers.push([id, value]),
-    onTimeout: query => 'timeout ' + query,
     ...overrides,
   })
   return { schedule, loads, answers, tick: ms => t.mock.timers.tick(ms) }
@@ -151,13 +153,14 @@ test('game and photo answers keep their debounce while all network slots are bus
   assert.equal(send.mock.callCount(), 0)
   t.mock.timers.tick(1)
   await setImmediate()
-  const answers = new Map(send.mock.calls.map(({ arguments: [id, ...value] }) => [id, value]))
+  const answers = new Map(send.mock.calls.map(({ arguments: [params] }) =>
+    [params.inline_query_id, params]))
   assert.equal(send.mock.callCount(), 2)
-  assert.equal(answers.get('game')[1].button.web_app.url, gameUrl)
-  const [[result], options] = answers.get('photo')
+  assert.equal(answers.get('game').button.web_app.url, gameUrl)
+  const { results: [result], cache_time: cacheTime } = answers.get('photo')
   assert.equal(result.title, 'TikTok photos')
   assert.equal(result.input_message_content.entities[1].url, photo)
-  assert.equal(options.cache_time, 0)
+  assert.equal(cacheTime, 0)
   assert.equal(fetch.mock.callCount(), 0)
   schedule(1, 'stop-1', '')
   schedule(2, 'stop-2', '')
@@ -191,7 +194,7 @@ test('playlist probes use the time left after extraction and return ready videos
   const [remaining] = timeout.mock.calls[0].arguments
   assert.ok(remaining > 0 && remaining < 1_000)
   assert.equal(send.mock.callCount(), 1)
-  const [, results] = send.mock.calls[0].arguments
+  const [{ results }] = send.mock.calls[0].arguments
   assert.deepEqual(results.map(item => item.video_url), entries.slice(0, 3).map(item => item.url))
 })
 
@@ -208,8 +211,148 @@ test('source and delivery failures release capacity without retrying a send', as
   await setImmediate()
   assert.equal(send.mock.callCount(), 1)
   assert.deepEqual(errors.mock.calls.map(call => call.arguments[0]), [
-    'Inline query resolution', 'Telegram delivery',
+    'Inline query resolution', 'Query delivery',
   ])
+})
+
+test('one shared load fans out to at most four concurrent deliveries', async t => {
+  const pending = []
+  const sent = []
+  const { schedule, loads, tick } = setup(t, {
+    answer: id => new Promise(resolve => {
+      sent.push(id)
+      pending.push(resolve)
+    }),
+  })
+  for (let user = 1; user <= 6; user++) schedule(user, String(user), url)
+  tick(500)
+  assert.equal(loads.length, 1)
+  loads[0].resolve('result')
+  await setImmediate()
+  assert.deepEqual(sent, ['1', '2', '3', '4'])
+  schedule(5, 'clear', '')
+  const releaseFirst = pending.shift()
+  releaseFirst()
+  await setImmediate()
+  assert.deepEqual(sent, ['1', '2', '3', '4', '6'])
+  for (const resolve of pending) resolve()
+  await schedule.drain()
+})
+
+test('a late subscriber shares the load but keeps its own delivery deadline', async t => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  let release
+  const sent = []
+  const { schedule, loads, tick } = setup(t, {
+    deliveryConcurrency: 1,
+    async answer(id) {
+      sent.push(id)
+      if (id === 'first') await new Promise(resolve => { release = resolve })
+    },
+  })
+  schedule(1, 'first', url)
+  tick(500)
+  tick(7_400)
+  schedule(2, 'late', url)
+  now = 7_900
+  tick(500)
+  assert.equal(loads.length, 1)
+  loads[0].resolve('result')
+  await setImmediate()
+  now = 9_100
+  tick(1_200)
+  release()
+  await setImmediate()
+  assert.deepEqual(sent, ['first', 'late'])
+})
+
+test('a preparation error is isolated to its query and logged safely', async t => {
+  const errors = t.mock.method(console, 'error', () => {})
+  const { schedule, tick, answers } = setup(t, {
+    prepare(query) {
+      if (query === 'bad') throw new TypeError('private query')
+      return { kind: 'ready', value: query }
+    },
+  })
+  schedule(1, 'first', 'bad')
+  schedule(2, 'second', 'good')
+  tick(500)
+  assert.deepEqual(answers, [['second', 'good']])
+  assert.deepEqual(errors.mock.calls.map(call => call.arguments), [
+    ['Inline query resolution', { category: 'TypeError', status: undefined, retryAfter: undefined }],
+  ])
+})
+
+test('stale deliveries expire while a timeout answer gets its own chance to send', async t => {
+  let release
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const onDeliveryError = t.mock.fn()
+  const sent = []
+  const { schedule, loads, tick } = setup(t, {
+    deliveryConcurrency: 1,
+    onDeliveryError,
+    async answer(id, value) {
+      sent.push([id, value])
+      if (id === 'busy') await new Promise(resolve => { release = resolve })
+    },
+  })
+  schedule(1, 'busy', 'a')
+  schedule(2, 'stale', 'a')
+  tick(500)
+  loads[0].resolve('ready')
+  await setImmediate()
+  tick(500)
+  schedule(3, 'fallback', 'b')
+  now = 1_000
+  tick(500)
+  now = 9_000
+  tick(8_000)
+  release()
+  loads[1].resolve('late')
+  await setImmediate()
+  assert.deepEqual(sent, [['busy', 'ready'], ['fallback', 'timeout b']])
+  assert.equal(onDeliveryError.mock.callCount(), 1)
+  assert.equal(onDeliveryError.mock.calls[0].arguments[0].name, 'TimeoutError')
+})
+
+test('shutdown cancels queued work and waits for active loads and deliveries', async t => {
+  const controller = new AbortController()
+  const sent = []
+  let release
+  const { schedule, loads, tick } = setup(t, {
+    signal: controller.signal,
+    concurrency: 1,
+    deliveryConcurrency: 1,
+    answer: id => new Promise(resolve => {
+      sent.push(id)
+      release = resolve
+    }),
+  })
+  schedule(1, 'sending', 'a')
+  schedule(2, 'queued send', 'a')
+  schedule(3, 'loading', 'b')
+  schedule(4, 'queued load', 'c')
+  tick(500)
+  loads[0].resolve('ready')
+  await setImmediate()
+  schedule(5, 'debounced', 'd')
+  controller.abort()
+  assert.ok(loads[1].signal.aborted)
+  schedule(6, 'stopped', 'e')
+  let drained = false
+  const done = schedule.drain().then(() => { drained = true })
+  tick(10_000)
+  await setImmediate()
+  assert.equal(drained, false)
+  loads[1].resolve('late')
+  await setImmediate()
+  assert.equal(drained, false)
+  release()
+  await done
+  assert.deepEqual(loads.map(load => load.query), ['a', 'b'])
+  assert.deepEqual(sent, ['sending'])
 })
 
 test('the bot cancels yt-dlp on replacement and only sends the latest deadline fallback', async t => {
@@ -234,8 +377,8 @@ test('the bot cancels yt-dlp on replacement and only sends the latest deadline f
   await setImmediate()
   assert.equal(signals[1].reason.name, 'TimeoutError')
   assert.equal(send.mock.callCount(), 1)
-  const [id, [result], options] = send.mock.calls[0].arguments
+  const [{ inline_query_id: id, results: [result], cache_time: cacheTime }] = send.mock.calls[0].arguments
   assert.equal(id, 'new')
   assert.equal(result.input_message_content.entities[1].url, next)
-  assert.equal(options.cache_time, 0)
+  assert.equal(cacheTime, 0)
 })

@@ -17,11 +17,11 @@
   "author": "xleepy",
   "license": "ISC",
   "engines": {
-    "node": ">=18"
+    "node": ">=18.2.0"
   },
   "dependencies": {
     "dotenv": "^17.2.0",
-    "node-telegram-bot-api": "^1.1.0",
+    "node-telegram-bot-api": "^2.5.1",
     "yt-dlp-exec": "^1.0.2"
   },
   "devDependencies": {

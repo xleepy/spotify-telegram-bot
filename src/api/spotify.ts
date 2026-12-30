@@ -2,8 +2,6 @@ import { withTimeout } from '../timeout.js'
 
 const REQUEST_TIMEOUT_MS = 4_000
 
-let token: Promise<string> | undefined
-
 type SpotifyFailure = 'SpotifyHttpError' | 'SpotifyDataError' | 'SpotifyNetworkError' | 'SpotifyAuthError'
 
 class SpotifyError extends Error {
@@ -48,12 +46,13 @@ async function requestJson(url: string, options: RequestInit) {
   }
 }
 
-async function authenticateSpotify(): Promise<string> {
+async function authenticateSpotify(shutdown?: AbortSignal): Promise<string> {
   const { CLIENT_ID, CLIENT_SECRET } = process.env
   if (!CLIENT_ID || !CLIENT_SECRET) throw new SpotifyError('SpotifyAuthError')
 
   const response = await requestJson('https://accounts.spotify.com/api/token', {
     method: 'POST',
+    signal: shutdown,
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
       Authorization: `Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')}`,
@@ -69,32 +68,6 @@ async function authenticateSpotify(): Promise<string> {
     throw new SpotifyError('SpotifyDataError')
   }
   return accessToken
-}
-
-function getToken() {
-  token ??= authenticateSpotify().catch(error => {
-    token = undefined
-    throw error
-  })
-  return token
-}
-
-async function getWebApiItem(path: string, signal?: AbortSignal) {
-  const request = (accessToken: string) => requestJson(`https://api.spotify.com/v1${path}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal,
-  })
-
-  signal?.throwIfAborted()
-  const currentToken = getToken()
-  const accessToken = await currentToken
-  try {
-    return await request(accessToken)
-  } catch (error) {
-    if (!(error instanceof SpotifyError) || error.status !== 401) throw error
-    if (token === currentToken) token = undefined
-    return request(await getToken())
-  }
 }
 
 function dimension(value: unknown) {
@@ -140,21 +113,51 @@ async function getPlaylistEmbed(url: URL, signal?: AbortSignal) {
   }
 }
 
-export async function getSpotifyMetadata(url: URL, signal?: AbortSignal) {
-  const [, type, id] = url.pathname.split('/')
-  if (type === 'playlist') {
-    const embed = await getPlaylistEmbed(url, signal)
-    if (embed) return embed
+export function createSpotifyClient(shutdown?: AbortSignal) {
+  let token: Promise<string> | undefined
+
+  function getToken() {
+    token ??= authenticateSpotify(shutdown).catch(error => {
+      token = undefined
+      throw error
+    })
+    return token
   }
 
-  const path = type === 'playlist' ? `/playlists/${id}?fields=name,images` : `/${type}s/${id}`
-  const item = await getWebApiItem(path, signal)
-  const artists = type === 'playlist' ? [] : item.artists
-  if (!Array.isArray(artists)) throw new SpotifyError('SpotifyDataError')
-  const images = type === 'track' ? object(item.album).images : item.images
-  return {
-    name: nameOf(item.name),
-    artists: artists.map(artist => nameOf(object(artist).name)),
-    image: Array.isArray(images) ? readImage(images[0]) : undefined,
+  async function getWebApiItem(path: string, signal?: AbortSignal) {
+    const request = (accessToken: string) => requestJson(`https://api.spotify.com/v1${path}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal,
+    })
+
+    signal?.throwIfAborted()
+    const currentToken = getToken()
+    const accessToken = await currentToken
+    try {
+      return await request(accessToken)
+    } catch (error) {
+      if (!(error instanceof SpotifyError) || error.status !== 401) throw error
+      if (token === currentToken) token = undefined
+      return request(await getToken())
+    }
+  }
+
+  return async function getSpotifyMetadata(url: URL, signal?: AbortSignal) {
+    const [, type, id] = url.pathname.split('/')
+    if (type === 'playlist') {
+      const embed = await getPlaylistEmbed(url, signal)
+      if (embed) return embed
+    }
+
+    const path = type === 'playlist' ? `/playlists/${id}?fields=name,images` : `/${type}s/${id}`
+    const item = await getWebApiItem(path, signal)
+    const artists = type === 'playlist' ? [] : item.artists
+    if (!Array.isArray(artists)) throw new SpotifyError('SpotifyDataError')
+    const images = type === 'track' ? object(item.album).images : item.images
+    return {
+      name: nameOf(item.name),
+      artists: artists.map(artist => nameOf(object(artist).name)),
+      image: Array.isArray(images) ? readImage(images[0]) : undefined,
+    }
   }
 }
