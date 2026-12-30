@@ -357,6 +357,7 @@ test('shutdown cancels queued work and waits for active loads and deliveries', a
 
 test('the bot cancels yt-dlp on replacement and only sends the latest deadline fallback', async t => {
   t.mock.timers.enable()
+  const log = t.mock.method(console, 'error', () => {})
   const signals = []
   t.mock.method(ytdlp, 'exec', async (args, flags, options) => {
     const { signal } = options
@@ -381,4 +382,8 @@ test('the bot cancels yt-dlp on replacement and only sends the latest deadline f
   assert.equal(id, 'new')
   assert.equal(result.input_message_content.entities[1].url, next)
   assert.equal(cacheTime, 0)
+  assert.equal(log.mock.callCount(), 1)
+  const entry = JSON.parse(log.mock.calls[0].arguments[0])
+  assert.equal(entry.postId, '2')
+  assert.deepEqual(entry.issues, [{ stage: 'scheduler', reason: 'timeout' }])
 })

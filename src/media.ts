@@ -4,6 +4,13 @@ import { parseMediaUrl, type MediaPlatform } from './urls.js'
 
 export class NoVideoError extends Error {}
 
+export function extractorStatus(error: unknown) {
+  if (!(error instanceof Error) || !('stderr' in error) || typeof error.stderr !== 'string') return
+  if (/HTTP Error 429\b/.test(error.stderr)) return 429
+  const code = error.stderr.match(/\bHTTP Error ([45]\d{2})\b/)?.[1]
+  if (code) return Number(code)
+}
+
 export type MediaInfo = Awaited<ReturnType<typeof ytdlp>> & {
   _type?: string
   entries?: MediaInfo[]
@@ -63,7 +70,7 @@ export async function extractMedia(platform: MediaPlatform, url: URL, signal?: A
     signal,
   }).catch((error: unknown) => {
     if (error instanceof Error && 'stderr' in error && typeof error.stderr === 'string') {
-      if (/HTTP Error 429\b/.test(error.stderr)) {
+      if (extractorStatus(error) === 429) {
         throw Object.assign(new Error('Extractor rate limit'), { status: 429 })
       }
       if (/No video could be found|There is no video in this post/.test(error.stderr)) {

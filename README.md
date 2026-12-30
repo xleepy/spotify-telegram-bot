@@ -78,6 +78,29 @@ Shutdown also cancels a shared Spotify token request. Cancelling one query
 leaves that request available to other queries. The bot waits up to five
 seconds for active jobs and sends to settle.
 
+## Diagnosing a link instead of a video
+
+The bot writes one JSON line to stderr with `event: "media_answer"` after
+each attempted Instagram, X or TikTok inline answer. Search by UTC time and
+`postId` (the public post ID or shortcode, including the requested X slot).
+Short links and Instagram share links omit the ID. The record excludes
+usernames, Telegram identifiers, query text, media URLs and raw provider data.
+
+- `result: "link"` means the bot offered the original link. Check `issues`
+  for the stage and reason. A `thumbnail` HTTP 403 means the cover was
+  inaccessible. A `video` failure with `tooLarge` includes the size in bytes.
+  `selection/noCandidates` means no eligible MP4 was found. `scheduler/timeout`
+  means the loading deadline expired, including time spent waiting in the queue.
+- `result: "video"` or `"photo"` means the bot offered media. A recovered
+  candidate or partially playable carousel counts as a successful selection.
+- `confirmed: true` means Telegram acknowledged the inline answer. Whether a
+  user selected it or Telegram downloaded the file remains unknown. With
+  `confirmed: false`, check the separate Telegram delivery error.
+
+Long failure lists retain the first nine issues and the final one. The
+`omitted` field counts skipped entries. Requests cancelled before delivery
+and cached answers served entirely by Telegram produce no new record.
+
 ## Verification
 
 After installing dependencies, run the tests on Node.js 18.20.8 or 22.

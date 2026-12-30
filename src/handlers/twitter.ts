@@ -11,12 +11,14 @@ export async function resolveTwitter(url: URL, signal?: AbortSignal, expiresAt?:
   }
 
   const media = await getTwitterAttachment(attachment, signal)
-  const video = media && await findAvailableVideo(media.candidates, media.thumbnail, signal)
-  if (!media || !video) {
-    return createLinkAnswer('The requested video is unavailable.', url.href)
+  const unavailable = 'The requested video is unavailable.'
+  if (!media) {
+    return createLinkAnswer(unavailable, url.href, [{ stage: 'source', reason: 'attachmentUnavailable' }])
   }
+  const selection = await findAvailableVideo(media.candidates, media.thumbnail, signal)
+  if ('issues' in selection) return createLinkAnswer(unavailable, url.href, selection.issues)
   return createVideoAnswer({
-    video,
+    video: selection.video,
     thumbnail: media.thumbnail,
     url: url.href,
     title: mediaTitle(media.title, 'Twitter Video'),

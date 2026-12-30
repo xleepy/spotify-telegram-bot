@@ -36,6 +36,17 @@ function inlineUpdate(updateId, userId, queryId, query) {
   return { update_id: updateId, inline_query: { from: { id: userId }, id: queryId, query, offset: '' } }
 }
 
+function mediaRecord(call) {
+  const { time, ...record } = JSON.parse(call.arguments[0])
+  assert.ok(Number.isFinite(Date.parse(time)))
+  return record
+}
+
+const galleryRecord = {
+  event: 'media_answer', platform: 'tiktok', postId: '123', result: 'link', confirmed: true,
+  issues: [{ stage: 'source', reason: 'gallery' }],
+}
+
 function pendingRequest(signal) {
   signal.throwIfAborted()
   return new Promise((_, reject) => {
@@ -373,10 +384,11 @@ test('consecutive polling errors back off at the same offset until a batch succe
   await bot.tick(500)
   assert.deepEqual(bot.offsets, [null, '42', '42', '42', '43'])
   assert.deepEqual(bot.answers.map(form => form.get('inline_query_id')), ['first', 'next'])
-  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments), [
+  assert.deepEqual(bot.errors.mock.calls.slice(0, 2).map(call => call.arguments), [
     ['Telegram polling', { category: 'TelegramApiError', status: 503, retryAfter: undefined }],
     ['Telegram polling', { category: 'ParseError', status: undefined, retryAfter: undefined }],
   ])
+  assert.deepEqual(bot.errors.mock.calls.slice(2).map(mediaRecord), [galleryRecord])
 })
 
 for (const [body, response] of [['complete', failure], ['truncated', truncatedResponse]]) {
@@ -435,7 +447,10 @@ test('the Telegram client delivers the latest query per user and preserves all r
   assert.equal(result.video_url, exampleVideo.url)
   assert.equal(result.thumbnail_url, exampleVideo.thumbnail)
   assert.equal(result.caption, 'Weekend 🎬\n@alice')
-  assert.equal(bot.errors.mock.callCount(), 0)
+  assert.deepEqual(bot.errors.mock.calls.map(mediaRecord), [
+    galleryRecord,
+    { event: 'media_answer', platform: 'twitter', postId: '123', result: 'video', confirmed: true },
+  ])
 })
 
 for (const { reason, send, category, status, retryAfter } of [

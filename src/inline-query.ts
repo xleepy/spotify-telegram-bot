@@ -4,15 +4,16 @@ import { resolveInstagram } from './handlers/instagram.js'
 import { createSpotifyResolver } from './handlers/spotify.js'
 import { tiktok } from './handlers/tiktok.js'
 import { resolveTwitter } from './handlers/twitter.js'
-import { NoVideoError } from './media.js'
-import { logFailure } from './failures.js'
+import { extractorStatus, NoVideoError } from './media.js'
+import { logMediaAnswer, mediaContext, type LoadIssue, type MediaDiagnostics } from './media-log.js'
+import { errorStatus, logFailure } from './failures.js'
 import { createLinkAnswer } from './results.js'
 import { parseSource, type Source } from './urls.js'
 import { createQueryScheduler } from './query-scheduler.js'
 import { normalizeInlineQuery } from './utils.js'
 
-export type InlineAnswer = InlinePayload & {
-  fallback?: keyof typeof fallbackTitles
+export type InlineAnswer = InlinePayload & MediaDiagnostics & {
+  fallback?: LoadIssue['reason']
 }
 
 interface SourceHandler {
@@ -28,21 +29,21 @@ const fallbackTitles = {
   failed: 'Cannot load this post. Open the original.',
 }
 
-function fallback(source: Source, reason: keyof typeof fallbackTitles): InlineAnswer {
-  return { ...createLinkAnswer(fallbackTitles[reason], source.url.href), fallback: reason }
+function fallback(source: Source, issue: LoadIssue): InlineAnswer {
+  const answer = createLinkAnswer(fallbackTitles[issue.reason], source.url.href, [issue])
+  return { ...answer, fallback: issue.reason }
 }
 
 function loadFailure(source: Source, error: unknown) {
-  if (error instanceof NoVideoError) return fallback(source, 'noVideo')
+  if (error instanceof NoVideoError) return fallback(source, { stage: 'source', reason: 'noVideo' })
   logFailure(source.platform, error)
-  if (error instanceof Error && 'status' in error) {
-    if (error.status === 429) return fallback(source, 'rateLimited')
-    if (error.status === 404) return fallback(source, 'notFound')
-  }
+  const status = errorStatus(error)
+  if (status === 429) return fallback(source, { stage: 'source', reason: 'rateLimited', status })
+  if (status === 404) return fallback(source, { stage: 'source', reason: 'notFound', status })
   if (error instanceof Error && (error.name === 'TimeoutError' || ('timedOut' in error && error.timedOut))) {
-    return fallback(source, 'timeout')
+    return fallback(source, { stage: 'source', reason: 'timeout' })
   }
-  return fallback(source, 'failed')
+  return fallback(source, { stage: 'source', reason: 'failed', status: status ?? extractorStatus(error) })
 }
 
 function createQueryPlanner(gameUrl?: string, shutdown?: AbortSignal) {
@@ -60,20 +61,22 @@ function createQueryPlanner(gameUrl?: string, shutdown?: AbortSignal) {
     if (!source) return { kind: 'ready', value: undefined } as const
 
     const handler = sources[source.platform]
+    const media = mediaContext(source)
     const local = handler.localAnswer?.(source.url)
-    if (local) return { kind: 'ready', value: local } as const
+    if (local) return { kind: 'ready', value: { ...local, media } } as const
 
     return {
       kind: 'load',
       async resolve(signal?: AbortSignal, expiresAt?: number) {
         try {
-          return await handler.load(source.url, signal, expiresAt)
+          const answer = await handler.load(source.url, signal, expiresAt)
+          return { ...answer, media }
         } catch (error) {
           signal?.throwIfAborted()
-          return loadFailure(source, error)
+          return { ...loadFailure(source, error), media }
         }
       },
-      onTimeout: () => fallback(source, 'timeout'),
+      onTimeout: () => ({ ...fallback(source, { stage: 'scheduler', reason: 'timeout' }), media }),
     } as const
   }
 }
@@ -102,5 +105,14 @@ export function createInlineScheduler(
 }
 
 export function createInlineHandler(api: InlineApi, gameUrl?: string, signal?: AbortSignal) {
-  return createInlineScheduler(createInlineSender(api, signal), gameUrl, signal)
+  const send = createInlineSender(api, signal)
+  return createInlineScheduler(async (id, answer) => {
+    let confirmed = false
+    try {
+      await send(id, answer)
+      confirmed = true
+    } finally {
+      logMediaAnswer(answer, confirmed)
+    }
+  }, gameUrl, signal)
 }

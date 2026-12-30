@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { InlineQueryResultArticle, InlineQueryResultVideo } from 'node-telegram-bot-api'
+import type { MediaIssue } from './media-log.js'
 import { findAvailableVideo } from './media-probe.js'
 import { MAX_RESULTS, type MediaInfo } from './media.js'
 import { withTimeout } from './timeout.js'
@@ -15,6 +16,7 @@ import {
 export function createLinkAnswer(
   title: string,
   url: string,
+  issues: MediaIssue[],
   username?: string,
 ) {
   const { caption, caption_entities: entities } = createPostCaption(title, url, username)
@@ -24,7 +26,7 @@ export function createLinkAnswer(
     title,
     input_message_content: { message_text: caption, entities },
   }
-  return { results: [article], options: { cache_time: 0 } }
+  return { results: [article], options: { cache_time: 0 }, issues }
 }
 
 export function createVideoAnswer(post: {
@@ -66,12 +68,12 @@ export async function createMediaAnswer(
   const candidates = getVideoCandidates(info, { allowSilent: platform === 'instagram' })
   const thumbnail = extractFirstHttpUrl(info.thumbnail)
 
-  const video = await findAvailableVideo(candidates, thumbnail, signal)
-  if (video) {
-    return createVideoAnswer({ title, url: postUrl, username, video, thumbnail })
+  const selection = await findAvailableVideo(candidates, thumbnail, signal)
+  if ('video' in selection) {
+    return createVideoAnswer({ title, url: postUrl, username, video: selection.video, thumbnail })
   }
 
-  const answer = createLinkAnswer(title, url.href, username)
+  const answer = createLinkAnswer(title, url.href, selection.issues, username)
   if (platform === 'tiktok') {
     const [article] = answer.results
     article.description = info.uploader || info.channel || defaultTitle.tiktok
@@ -92,6 +94,7 @@ export async function createPostAnswer(
 
   const entries = Array.isArray(info.entries) ? info.entries.slice(0, MAX_RESULTS) : []
   const videos: InlineQueryResultVideo[] = []
+  const issues: MediaIssue[] = []
   // Stop probes before the scheduler replaces the entire response with a timeout.
   const remaining = expiresAt === undefined ? 8_000 : Math.floor(expiresAt - performance.now()) - 100
   if (remaining <= 0) throw new DOMException('Playlist timed out', 'TimeoutError')
@@ -103,14 +106,19 @@ export async function createPostAnswer(
       createMediaAnswer(platform, entry, url, budget),
     ))
     for (const result of results) {
-      if (result.status !== 'fulfilled') continue
-      const [item] = result.value.results
-      if ('video_url' in item) videos.push(item)
+      if (result.status === 'rejected') {
+        issues.push({ stage: 'playlist', reason: 'entryFailed' })
+      } else if ('issues' in result.value) {
+        for (const issue of result.value.issues) issues.push(issue)
+      } else {
+        videos.push(result.value.results[0])
+      }
     }
   }
 
   signal?.throwIfAborted()
   if (videos.length) return { results: videos }
   budget.throwIfAborted()
-  return createLinkAnswer('No available videos in this post.', url.href)
+  issues.push({ stage: 'playlist', reason: 'noAvailableVideos' })
+  return createLinkAnswer('No available videos in this post.', url.href, issues)
 }
