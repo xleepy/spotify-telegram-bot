@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveSpotify } from '../dist/handlers/spotify.js'
+import { createSpotifyResolver } from '../dist/handlers/spotify.js'
 import { parseSource } from '../dist/urls.js'
 
 const id = '4cOdK2wGLETKBW3PvgPWqT'
@@ -27,6 +27,7 @@ test('Spotify canonicalizes shared URLs and keeps unsupported links out of the A
 })
 
 test('concurrent 401s share one token refresh and retry each request once', async t => {
+  const resolveSpotify = createSpotifyResolver()
   let tokens = 0
   const headers = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -54,6 +55,7 @@ test('concurrent 401s share one token refresh and retry each request once', asyn
 })
 
 test('Spotify rejects malformed items and never embeds unexpected markup in links', async t => {
+  const resolveSpotify = createSpotifyResolver()
   const data = [
     { name: 12, artists: [], album: {} },
     { name: 'Song', artists: [{}], album: {} },
@@ -77,6 +79,7 @@ test('Spotify rejects malformed items and never embeds unexpected markup in link
 })
 
 test('Spotify reports HTTP status and retry delay without logging response data', async t => {
+  const resolveSpotify = createSpotifyResolver()
   t.mock.method(globalThis, 'fetch', async url => url === tokenUrl
     ? Response.json({ access_token: 'fresh' })
     : new Response('private response', { status: 429, headers: { 'Retry-After': '60' } }))
@@ -90,10 +93,14 @@ test('Spotify reports HTTP status and retry delay without logging response data'
 })
 
 test('one cancellation does not interrupt the other request during a token refresh', async t => {
+  const resolveSpotify = createSpotifyResolver()
   const controller = new AbortController()
+  let tokens = 0
   let completed = 0
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url === tokenUrl) {
+      tokens++
+      if (tokens === 1) return Response.json({ access_token: 'expired' })
       controller.abort()
       assert.equal(options.signal.aborted, false)
       return Response.json({ access_token: 'replacement' })
@@ -110,12 +117,14 @@ test('one cancellation does not interrupt the other request during a token refre
   await assert.rejects(first, { name: 'AbortError' })
   const { results: [result] } = await second
   assert.equal(result.title, 'A')
+  assert.equal(tokens, 2)
   assert.equal(completed, 1)
 })
 
 const playlist = parseSource('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=test').url
 
 test('a public playlist uses oEmbed without authentication and ignores embedded HTML', async t => {
+  const resolveSpotify = createSpotifyResolver()
   const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
     const request = new URL(url)
     assert.equal(request.origin + request.pathname, 'https://open.spotify.com/oembed')
@@ -138,6 +147,7 @@ test('a public playlist uses oEmbed without authentication and ignores embedded 
 })
 
 test('a missing oEmbed playlist can still use the Web API', async t => {
+  const resolveSpotify = createSpotifyResolver()
   t.mock.method(globalThis, 'fetch', async url => {
     if (url === tokenUrl) return Response.json({ access_token: 'fresh' })
     if (url.startsWith('https://open.spotify.com/oembed?')) {
@@ -155,6 +165,7 @@ test('a missing oEmbed playlist can still use the Web API', async t => {
 })
 
 test('a rate limited oEmbed request does not trigger a second request', async t => {
+  const resolveSpotify = createSpotifyResolver()
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 429 }))
   await assert.rejects(resolveSpotify(playlist), { status: 429 })
   assert.equal(fetch.mock.callCount(), 1)

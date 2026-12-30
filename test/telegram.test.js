@@ -23,6 +23,15 @@ function gatewayFailure() {
   return Response.json({ status: 503, title: 'private maintenance details' }, { status: 503 })
 }
 
+function truncatedResponse(status) {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.error(new Error('private connection details'))
+    },
+  })
+  return new Response(body, { status })
+}
+
 function inlineUpdate(updateId, userId, queryId, query) {
   return { update_id: updateId, inline_query: { from: { id: userId }, id: queryId, query, offset: '' } }
 }
@@ -189,6 +198,27 @@ test('an HTTP 401 without a Telegram response is still fatal', async t => {
   assert.deepEqual(bot.methods, ['getMe', 'getUpdates'])
 })
 
+test('a truncated HTTP 401 body cannot turn an invalid token into a retry', async t => {
+  const bot = await startTestBot(t, { getMe: () => truncatedResponse(401) })
+  assert.equal(bot.errors.mock.calls[0].arguments[1].status, 401)
+  assert.equal((await bot.stopped).errorCode, 401)
+  assert.deepEqual(bot.methods, ['getMe'])
+})
+
+test('HTTP 408 retries both startup and polling after the initial delay', async t => {
+  const startup = [new Response(null, { status: 408 }), ok(botInfo)]
+  const bot = await startTestBot(t, { getMe: () => startup.shift(), polls: [failure(408), ok([])] })
+  await bot.tick(999)
+  assert.deepEqual(bot.methods, ['getMe'])
+  await bot.tick(1)
+  assert.deepEqual(bot.methods, ['getMe', 'getMe', 'getUpdates'])
+  await bot.tick(999)
+  assert.equal(bot.requests.length, 1)
+  await bot.tick(1)
+  assert.equal(bot.requests.length, 3)
+  assert.deepEqual(bot.errors.mock.calls.map(call => call.arguments[1].status), [408, 408])
+})
+
 test('startup retries a gateway JSON error and a missing getMe result', async t => {
   const responses = [gatewayFailure(), Response.json({ ok: true }), ok(botInfo)]
   const bot = await startTestBot(t, { getMe: () => responses.shift() })
@@ -221,6 +251,7 @@ for (const { reason, response } of [
     }, { status: 503 }),
   },
   { reason: 'a null response', response: () => Response.json(null) },
+  { reason: 'a truncated success response', response: () => truncatedResponse(200) },
   { reason: 'a non-boolean success flag', response: () => Response.json({ ok: 'false', result: [] }) },
   { reason: 'an empty JSON object', response: () => Response.json({}) },
   { reason: 'a missing result', response: () => Response.json({ ok: true }) },
@@ -255,6 +286,38 @@ for (const { reason, response } of [
     assert.doesNotMatch(JSON.stringify(bot.errors.mock.calls), /private/)
   })
 }
+
+test('an empty poll confirms the old offset before Telegram restarts numbering', async t => {
+  const bot = await startTestBot(t, { polls: [
+    ok([{ update_id: 100, message: {} }]),
+    ok([]),
+    ok([inlineUpdate(10, 1, 'fresh', '/doom')]),
+  ] })
+  await bot.tick(500)
+  assert.deepEqual(bot.offsets, [null, '101', null, '11'])
+  assert.deepEqual(bot.answers.map(form => form.get('inline_query_id')), ['fresh'])
+  assert.equal(bot.errors.mock.callCount(), 0)
+})
+
+test('a retry after a prolonged outage cannot pin polling to an expired offset', async t => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const bot = await startTestBot(t, { polls: [
+    ok([{ update_id: 100 }]),
+    failure(503),
+    failure(503),
+    ok([inlineUpdate(10, 1, 'fresh', '/doom')]),
+  ] })
+  const day = 24 * 60 * 60 * 1_000
+  now = day - 1
+  await bot.tick(1_000)
+  assert.deepEqual(bot.offsets, [null, '101', '101'])
+  now = day
+  await bot.tick(2_000)
+  await bot.tick(500)
+  assert.deepEqual(bot.offsets, [null, '101', '101', null, '11'])
+  assert.deepEqual(bot.answers.map(form => form.get('inline_query_id')), ['fresh'])
+})
 
 test('empty polls clear the delay from startup and from previous read failures', async t => {
   const startup = [failure(503), failure(503), ok(botInfo)]
@@ -316,13 +379,17 @@ test('consecutive polling errors back off at the same offset until a batch succe
   ])
 })
 
-test('persistent polling conflicts stop without deleting a webhook', async t => {
-  const bot = await startTestBot(t, { polls: Array.from({ length: 11 }, () => failure(409)) })
-  for (let i = 0; i < 10; i++) await bot.tick(5_000)
-  assert.equal((await bot.stopped).errorCode, 409)
-  assert.equal(bot.offsets.length, 11)
-  assert.ok(!bot.methods.includes('deleteWebhook'))
-})
+for (const [body, response] of [['complete', failure], ['truncated', truncatedResponse]]) {
+  test(`persistent conflicts with a ${body} body stop polling without deleting a webhook`, async t => {
+    const bot = await startTestBot(t, { polls: Array.from({ length: 11 }, () => response(409)) })
+    assert.equal(bot.errors.mock.calls[0].arguments[1].status, 409)
+    for (let i = 0; i < 10; i++) await bot.tick(5_000)
+    assert.equal((await bot.stopped).errorCode, 409)
+    assert.equal(bot.offsets.length, 11)
+    assert.ok(!bot.methods.includes('deleteWebhook'))
+    assert.doesNotMatch(JSON.stringify(bot.errors.mock.calls), /private/)
+  })
+}
 
 test('malformed inline queries neither replace valid work nor block later updates', async t => {
   const bot = await startTestBot(t, { polls: [ok([
@@ -372,6 +439,8 @@ test('the Telegram client delivers the latest query per user and preserves all r
 })
 
 for (const { reason, send, category, status, retryAfter } of [
+  { reason: 'HTTP timeout', send: () => failure(408), category: 'TelegramApiError', status: 408 },
+  { reason: 'truncated server error', send: () => truncatedResponse(503), category: 'TelegramApiError', status: 503 },
   { reason: 'missing delivery result', send: () => ok(undefined), category: 'ParseError' },
   { reason: 'false delivery result', send: () => ok(false), category: 'ParseError' },
   {

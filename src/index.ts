@@ -6,8 +6,9 @@ if (!token) throw new Error('API_TOKEN is missing')
 
 const shutdown = new AbortController()
 const stop = () => shutdown.abort()
-process.once('SIGINT', stop)
-process.once('SIGTERM', stop)
+// Keep both listeners until cleanup finishes so execa's signal-exit won't re-raise the signal.
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)
 
 try {
   await runTelegramBot(token, process.env.DOOM_GAME_URL, shutdown.signal)

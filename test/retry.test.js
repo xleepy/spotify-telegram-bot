@@ -8,7 +8,9 @@ test('the adapter classifies SDK errors and keeps only valid retry delays', () =
   for (const error of [new NetworkError('offline'), new TimeoutError(), new ParseError('invalid')]) {
     assert.equal(classifyReadFailure(error).kind, 'temporary')
   }
-  for (const [code, kind] of [[401, 'fatal'], [409, 'conflict'], [429, 'temporary'], [503, 'temporary']]) {
+  for (const [code, kind] of [
+    [401, 'fatal'], [408, 'temporary'], [409, 'conflict'], [429, 'temporary'], [503, 'temporary'],
+  ]) {
     assert.equal(classifyReadFailure(new TelegramApiError(code, 'private')).kind, kind)
   }
   assert.equal(classifyReadFailure(new TypeError('unexpected')).kind, 'fatal')

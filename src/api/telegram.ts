@@ -1,14 +1,18 @@
 import {
-  Api, type AnswerInlineQueryParams, isPollConflict, isTransientError, ParseError, type Update,
+  Api, type AnswerInlineQueryParams, isPollConflict, isTransientError, ParseError, TelegramApiError, type Update,
 } from 'node-telegram-bot-api'
 import { logFailure, retryAfterSeconds } from '../failures.js'
 import type { ReadFailure } from '../retry.js'
 
 // SDK 2.5.1 trusts error_code even on HTTP 503 and dereferences JSON null.
 const fetchTelegram: typeof fetch = async (target, options) => {
-  const response = await fetch(target, options)
+  const response = await fetch(target, { ...options, redirect: 'error' })
   const { status } = response
-  const body = await response.text()
+  const body = await response.text().catch(error => {
+    if (status < 400) throw error
+    // Error headers still determine retry policy when the response stream breaks.
+    return ''
+  })
   let envelope
   try {
     envelope = JSON.parse(body)
@@ -31,7 +35,8 @@ const fetchTelegram: typeof fetch = async (target, options) => {
 
 export function classifyReadFailure(error: unknown): ReadFailure {
   if (isPollConflict(error)) return { kind: 'conflict', retryAfter: retryAfterSeconds(error) }
-  if (isTransientError(error) || error instanceof ParseError) {
+  const requestTimeout = error instanceof TelegramApiError && error.errorCode === 408
+  if (requestTimeout || isTransientError(error) || error instanceof ParseError) {
     return { kind: 'temporary', retryAfter: retryAfterSeconds(error) }
   }
   return { kind: 'fatal' }
@@ -47,20 +52,32 @@ export async function verifyBot(api: Pick<Api, 'getMe'>, signal: AbortSignal) {
   if (!Number.isSafeInteger(bot?.id) || bot.id <= 0) throw new ParseError('Missing Telegram bot identity')
 }
 
-export async function readUpdates(api: Pick<Api, 'getUpdates'>, offset: number | undefined, signal: AbortSignal) {
+// Telegram keeps unconfirmed updates for at most 24 hours and may later restart numbering.
+const UPDATE_RETENTION_MS = 24 * 60 * 60 * 1_000
+
+export interface UpdateCursor {
+  offset: number
+  expiresAt: number
+}
+
+export async function readUpdates(api: Pick<Api, 'getUpdates'>, cursor: UpdateCursor | undefined, signal: AbortSignal) {
+  const offset = cursor && performance.now() < cursor.expiresAt ? cursor.offset : undefined
   const updates = await api.getUpdates({ offset, timeout: 30, allowed_updates: ['inline_query'] }, signal)
   if (!Array.isArray(updates)) throw new ParseError('Invalid Telegram update batch')
+  // An empty poll confirms the previous batch. Resume at the first unconfirmed update.
+  if (!updates.length) return { queries: [], nextCursor: undefined }
 
-  let nextOffset = offset
+  let nextOffset = offset ?? 1
   for (const update of updates) {
     const id = update?.update_id
-    if (!Number.isSafeInteger(id) || id < (nextOffset ?? 1) || id >= Number.MAX_SAFE_INTEGER) {
+    if (!Number.isSafeInteger(id) || id < nextOffset || id >= Number.MAX_SAFE_INTEGER) {
       throw new ParseError('Invalid Telegram update ID')
     }
     nextOffset = id + 1
   }
 
-  return { queries: inlineQueries(updates), nextOffset }
+  const nextCursor = { offset: nextOffset, expiresAt: performance.now() + UPDATE_RETENTION_MS }
+  return { queries: inlineQueries(updates), nextCursor }
 }
 
 function inlineQueries(updates: Update[]) {

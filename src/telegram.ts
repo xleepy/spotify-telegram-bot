@@ -1,5 +1,5 @@
 import timers from 'node:timers/promises'
-import { classifyReadFailure, createTelegramApi, readUpdates, verifyBot } from './api/telegram.js'
+import { classifyReadFailure, createTelegramApi, readUpdates, type UpdateCursor, verifyBot } from './api/telegram.js'
 import { logFailure } from './failures.js'
 import { createInlineHandler } from './inline-query.js'
 import { planRetry, type ReadOperation } from './retry.js'
@@ -62,11 +62,11 @@ export async function runTelegramBot(token: string, gameUrl?: string, shutdown?:
 
   try {
     await retryRead('startup', signal, () => verifyBot(api, signal))
-    let offset: number | undefined
+    let cursor: UpdateCursor | undefined
     while (!signal.aborted) {
-      const batch = await retryRead('poll', signal, () => readUpdates(api, offset, signal))
+      const batch = await retryRead('poll', signal, () => readUpdates(api, cursor, signal))
       for (const query of batch.queries) schedule(query.userId, query.id, query.text)
-      offset = batch.nextOffset
+      cursor = batch.nextCursor
     }
   } catch (error) {
     if (signal.aborted) return

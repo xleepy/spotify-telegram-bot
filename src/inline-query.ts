@@ -1,7 +1,7 @@
 import { createInlineSender, type InlineApi, type InlinePayload } from './api/telegram.js'
 import { createGameAnswer } from './handlers/doom.js'
 import { resolveInstagram } from './handlers/instagram.js'
-import { resolveSpotify } from './handlers/spotify.js'
+import { createSpotifyResolver } from './handlers/spotify.js'
 import { tiktok } from './handlers/tiktok.js'
 import { resolveTwitter } from './handlers/twitter.js'
 import { NoVideoError } from './media.js'
@@ -18,13 +18,6 @@ export type InlineAnswer = InlinePayload & {
 interface SourceHandler {
   localAnswer?: (url: URL) => InlineAnswer | undefined
   load: (url: URL, signal?: AbortSignal, expiresAt?: number) => Promise<InlineAnswer>
-}
-
-const sources: Record<Source['platform'], SourceHandler> = {
-  spotify: { load: resolveSpotify },
-  twitter: { load: resolveTwitter },
-  instagram: { load: resolveInstagram },
-  tiktok,
 }
 
 const fallbackTitles = {
@@ -52,8 +45,14 @@ function loadFailure(source: Source, error: unknown) {
   return fallback(source, 'failed')
 }
 
-function createQueryPlanner(gameUrl?: string) {
+function createQueryPlanner(gameUrl?: string, shutdown?: AbortSignal) {
   const game = createGameAnswer(gameUrl)
+  const sources: Record<Source['platform'], SourceHandler> = {
+    spotify: { load: createSpotifyResolver(shutdown) },
+    twitter: { load: resolveTwitter },
+    instagram: { load: resolveInstagram },
+    tiktok,
+  }
 
   return (query: string) => {
     if (query === '/doom') return { kind: 'ready', value: game } as const
@@ -93,7 +92,7 @@ export function createInlineScheduler(
   signal?: AbortSignal,
 ) {
   return createQueryScheduler<InlineAnswer>({
-    prepare: createQueryPlanner(gameUrl),
+    prepare: createQueryPlanner(gameUrl, signal),
     answer,
     signal,
     onDeliveryError(error) {

@@ -50,27 +50,33 @@ webhook, call [deleteWebhook](https://core.telegram.org/bots/api#deletewebhook)
 with `drop_pending_updates` set to `false` before starting the bot to keep
 queued updates. The bot never removes a webhook automatically.
 
-The bot retries temporary failures and malformed responses during startup
-and polling. The delay doubles from 1 to 30 seconds and respects longer
-`retry_after` values. Each successful read resets the delay, even when
-Telegram returns an empty list. The HTTP status takes precedence over a
-conflicting error code in the response body. The bot checks the whole
-batch of update IDs before scheduling queries. Invalid or unordered IDs
-leave the offset unchanged. A malformed inline query with a valid update ID
-is logged and skipped so the rest of the batch can run.
+The bot retries temporary failures (including HTTP 408) and malformed
+responses during startup and polling. The delay doubles from 1 to 30
+seconds and respects longer `retry_after` values. Each successful read
+resets the delay, even when Telegram returns an empty list. The bot uses
+the HTTP error status even if the body is truncated or reports another code.
+
+The bot checks all update IDs before scheduling a batch. Invalid or
+unordered IDs prevent the offset from advancing. A malformed inline query
+with a valid update ID is logged and skipped so the rest of the batch can run.
+After scheduling, the bot requests the next ID to acknowledge the batch.
+It drops the offset after an empty poll or after 24 hours without a
+successful poll, so it can accept lower IDs after a long idle period.
+Pending queries live in memory and can be lost on restart.
 
 An invalid token or a persistent polling conflict (HTTP 409) causes the
 bot to exit with code 1. For a conflict, the bot retries up to 10 times
 at five-second intervals. Check for a second instance or an active webhook.
 
-The bot advances the offset after scheduling a batch. Pending queries live
-in memory and can be lost on restart. Each send gets one attempt. A rate
-limit (HTTP 429), lost response or missing confirmation is logged without
-resending the answer.
+Each send gets one attempt. The Telegram client rejects redirects to
+prevent a second POST. A rate limit (HTTP 429), timeout, lost response
+or missing confirmation is logged without resending the answer.
 
 On SIGINT, SIGTERM or a fatal polling error the bot cancels polling,
-retry waits, pending work and active requests. It waits up to five seconds
-for active jobs and sends to settle.
+retry waits, pending work, active requests and running yt-dlp processes.
+Shutdown also cancels a shared Spotify token request. Cancelling one query
+leaves that request available to other queries. The bot waits up to five
+seconds for active jobs and sends to settle.
 
 ## Verification
 
